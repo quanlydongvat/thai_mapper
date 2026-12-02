@@ -525,16 +525,16 @@ class ForestHeaderBanner(QFrame):
         p.setFont(title_font)
         p.drawText(80, 32, "THAI MAPPER")
 
-        # Huy hiệu PRO v3.2
+        # Huy hiệu PRO v3.2.1
         pro_rect_x = 222
         pro_rect_y = 17
         p.setBrush(QColor(255, 255, 255, 45))
         p.setPen(QPen(QColor(165, 214, 167, 140), 1))
-        p.drawRoundedRect(pro_rect_x, pro_rect_y, 56, 19, 9, 9)
+        p.drawRoundedRect(pro_rect_x, pro_rect_y, 66, 19, 9, 9)
 
         p.setFont(QFont("Segoe UI", 8, QFont.Bold))
         p.setPen(QColor("#e8f5e9"))
-        p.drawText(pro_rect_x + 8, pro_rect_y + 14, "PRO v3.2")
+        p.drawText(pro_rect_x + 8, pro_rect_y + 14, "PRO v3.2.1")
 
         # Phụ đề 1: Chức năng cốt lõi
         sub1_font = QFont("Segoe UI", 9)

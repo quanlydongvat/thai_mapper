@@ -33,7 +33,7 @@ from qgis.core import (
     QgsWkbTypes,
     QgsMarkerSymbol,
     QgsSimpleMarkerSymbolLayer
-)
+, QgsMessageLog, Qgis)
 
 # Import các module từ core
 from .core.converter import (
@@ -107,8 +107,8 @@ def _apply_laptop_responsive_size(dlg, pref_w, pref_h, min_w=720, min_h=460):
             dlg.resize(w, h)
             dlg.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h) // 2)
             return
-    except Exception:
-        pass
+    except Exception as err:
+        QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
     dlg.setMinimumSize(min_w, min_h)
     dlg.resize(pref_w, pref_h)
 
@@ -2992,7 +2992,7 @@ class ThaiMapperDialog(QDialog):
             <b style="color: #1b5e20; font-size: 10pt;">6. THÔNG TIN HỆ THỐNG VÀ BẢN QUYỀN</b><br/>
             <div style="font-size: 9pt; margin-top: 4px; line-height: 1.55;">
               <b>Bản quyền phần mềm:</b> © <b>Y Thái Niê</b> | Email: <a href="mailto:ythainie.mt09@gmail.com" style="color: #1b5e20; text-decoration: none; font-weight: bold;">ythainie.mt09@gmail.com</a><br/>
-              <b>Phiên bản:</b> Thai Mapper Plugin v3.2 Professional<br/>
+              <b>Phiên bản:</b> Thai Mapper Plugin v3.2.1 Professional<br/>
               <b>Tương thích:</b> QGIS 3.28, 3.34, 3.40, 3.44+ LTR (Python 3 / PyQt5)
             </div>
           </div>
@@ -3081,8 +3081,8 @@ class ThaiMapperDialog(QDialog):
 
             try:
                 lyr.selectionChanged.connect(self._update_selected_hint)
-            except Exception:
-                pass
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
             self._update_selected_hint()
             self._suggest_xa_scale()
 
@@ -3444,8 +3444,8 @@ class ThaiMapperDialog(QDialog):
             # Tự động tô màu LDLR cho lớp mới sửa
             try:
                 apply_style_runght(res_layer)
-            except Exception:
-                pass
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Sửa lỗi Topology hoàn tất!")
@@ -3465,8 +3465,8 @@ class ThaiMapperDialog(QDialog):
             # Tự động tô màu LDLR cho lớp Singlepart mới
             try:
                 apply_style_runght(res_layer)
-            except Exception:
-                pass
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Tách Singlepart thành công!")
@@ -3486,8 +3486,8 @@ class ThaiMapperDialog(QDialog):
         if ok and res_layer:
             try:
                 apply_style_runght(res_layer)
-            except Exception:
-                pass
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Lấp lỗ rỗng hoàn tất!")
@@ -3507,8 +3507,8 @@ class ThaiMapperDialog(QDialog):
         if ok and res_layer:
             try:
                 apply_style_runght(res_layer)
-            except Exception:
-                pass
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Hút dính ranh giới hoàn tất!")
@@ -3529,8 +3529,8 @@ class ThaiMapperDialog(QDialog):
             # Tự động tô màu LDLR và gắn nhãn phân số cho lớp đánh số mới
             try:
                 apply_style_runght(res_layer)
-            except Exception:
-                pass
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Đánh số lô tự động hoàn tất!")
@@ -3611,8 +3611,8 @@ class ThaiMapperDialog(QDialog):
             try:
                 organize_project_layers(QgsProject.instance(), interactive=False)
                 completed_steps.append("Đã sắp xếp 5 mức lớp TCVN 11565 và gom nhóm ẩn lớp dư")
-            except Exception:
-                pass
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
 
         # 1. Tô màu LDLR & cấu hình cỡ chữ nhãn phân số tự động theo tỷ lệ
         if step_col:
@@ -3626,8 +3626,8 @@ class ThaiMapperDialog(QDialog):
             apply_style_boundaries_and_base(layers_map, scale_val=scale_val)
             try:
                 optimize_layer_tree_order(QgsProject.instance())
-            except Exception:
-                pass
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
             completed_steps.append("Đã tạo nhãn đồ họa Tiểu khu, Khoảnh & chuẩn hóa ranh giới, địa hình")
 
         # 4. Tạo Print Layout Chuẩn Quốc Gia
@@ -3765,8 +3765,8 @@ class ThaiMapperDialog(QDialog):
         try:
             scale_txt = self.cmb_scale.currentText().replace("1 :", "").replace("1:", "").replace(",", "").replace(".", "").strip()
             scale_val = int(scale_txt)
-        except Exception:
-            pass
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
         dlg = TkKhLabelConfigDialog(self, default_scale=scale_val)
         dlg.exec_()
 
@@ -3776,8 +3776,8 @@ class ThaiMapperDialog(QDialog):
         try:
             scale_txt = self.cmb_scale.currentText().replace("1 :", "").replace("1:", "").replace(",", "").replace(".", "").strip()
             scale_val = int(scale_txt)
-        except Exception:
-            pass
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
         dlg = ParcelLabelConfigDialog(self, default_scale=scale_val)
         dlg.exec_()
 
