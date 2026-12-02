@@ -6,6 +6,7 @@ version=3.2.0
 author=Y Thái Niê
 email=ythainie.mt09@gmail.com
 about=Forestry GIS toolkit for Vietnam (TT 16/2025/TT-BNNMT & TCVN 11565:2016). Cong cu bien tap ban do hien trang rung & theo doi dien bien rung tren QGIS: Chuan hoa GPKG & Font Unicode, Sua loi Topology, Bien tap ban do xa khung chuan, Trich luc vi pham va Thong ke thuc dia.
+homepage=https://github.com/quanlydongvat/thai_mapper
 tracker=https://github.com/quanlydongvat/thai_mapper/issues
 repository=https://github.com/quanlydongvat/thai_mapper
 icon=icon.png
