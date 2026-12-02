@@ -13,7 +13,7 @@ Mô tả: Giao diện 5 Tab chuyên nghiệp khép kín cho quy trình biên t�
 import os
 import re
 from datetime import datetime
-from PyQt5.QtWidgets import (
+from qgis.PyQt.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit, QComboBox,
     QCheckBox, QPushButton, QProgressBar, QMessageBox,
     QTabWidget, QTabBar, QWidget, QGroupBox, QSpinBox, QDoubleSpinBox,
@@ -21,8 +21,8 @@ from PyQt5.QtWidgets import (
     QButtonGroup, QFileDialog, QScrollArea, QFrame, QTextBrowser,
     QApplication, QSizePolicy, QListView
 )
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont, QColor, QIcon
+from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtGui import QFont, QColor, QIcon
 
 from qgis.core import (
     QgsProject,
@@ -108,7 +108,7 @@ def _apply_laptop_responsive_size(dlg, pref_w, pref_h, min_w=720, min_h=460):
             dlg.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h) // 2)
             return
     except Exception as err:
-        QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+        QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
     dlg.setMinimumSize(min_w, min_h)
     dlg.resize(pref_w, pref_h)
 
@@ -166,7 +166,7 @@ class ParcelLabelConfigDialog(QDialog):
         l_src.setContentsMargins(10, 10, 10, 10)
         l_src.setSpacing(8)
         self.cmb_src = QComboBox()
-        self.cmb_src.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_src.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         l_src.addWidget(self.cmb_src, 1)
 
         btn_refresh = QPushButton("Làm mới")
@@ -212,7 +212,7 @@ class ParcelLabelConfigDialog(QDialog):
         h_exist_file = QHBoxLayout()
         h_exist_file.setSpacing(8)
         self.cmb_exist_lyr = QComboBox()
-        self.cmb_exist_lyr.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_exist_lyr.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         h_exist_file.addWidget(self.cmb_exist_lyr, 1)
         self.btn_browse_exist = QPushButton("Duyệt file...")
         self.btn_browse_exist.setStyleSheet(BUTTON_SECONDARY_STYLE)
@@ -275,7 +275,7 @@ class ParcelLabelConfigDialog(QDialog):
         h_btn.setSpacing(10)
         self.btn_create = QPushButton("🏷️ Bắt đầu Tạo Lớp Nhãn Lô")
         self.btn_create.setStyleSheet(BUTTON_HERO_STYLE)
-        self.btn_create.setCursor(Qt.PointingHandCursor)
+        self.btn_create.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_create.clicked.connect(self._run_create)
         h_btn.addWidget(self.btn_create, 2)
 
@@ -302,13 +302,13 @@ class ParcelLabelConfigDialog(QDialog):
             if not lyr.isValid() or not lyr.isSpatial():
                 continue
             geom_type = lyr.geometryType()
-            if geom_type == 2 or lyr.wkbType() in (QgsWkbTypes.Polygon, QgsWkbTypes.MultiPolygon, QgsWkbTypes.PolygonGeometry):
+            if geom_type == 2 or lyr.wkbType() in (QgsWkbTypes.Type.Polygon, QgsWkbTypes.Type.MultiPolygon, QgsWkbTypes.GeometryType.PolygonGeometry):
                 poly_layers.append(lyr)
                 if default_src_idx < 0:
                     lname = lyr.name().lower()
                     if '_runght' in lname or 'runght' in lname or 'dbr' in lname:
                         default_src_idx = len(poly_layers) - 1
-            elif geom_type == 0 or lyr.wkbType() in (QgsWkbTypes.Point, QgsWkbTypes.MultiPoint, QgsWkbTypes.PointGeometry):
+            elif geom_type == 0 or lyr.wkbType() in (QgsWkbTypes.Type.Point, QgsWkbTypes.Type.MultiPoint, QgsWkbTypes.GeometryType.PointGeometry):
                 point_layers.append(lyr)
 
         for lyr in poly_layers:
@@ -482,7 +482,7 @@ class TkKhLabelConfigDialog(QDialog):
         l_src.setContentsMargins(10, 10, 10, 10)
         l_src.setSpacing(8)
         self.cmb_src = QComboBox()
-        self.cmb_src.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_src.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         l_src.addWidget(self.cmb_src, 1)
 
         btn_refresh = QPushButton("Làm mới")
@@ -603,7 +603,7 @@ class TkKhLabelConfigDialog(QDialog):
         h_btn.setSpacing(10)
         self.btn_create = QPushButton("🏷️ Bắt đầu Tạo Nhãn Tiểu khu & Khoảnh")
         self.btn_create.setStyleSheet(BUTTON_HERO_STYLE)
-        self.btn_create.setCursor(Qt.PointingHandCursor)
+        self.btn_create.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_create.clicked.connect(self._run_create)
         h_btn.addWidget(self.btn_create, 2)
 
@@ -619,7 +619,7 @@ class TkKhLabelConfigDialog(QDialog):
         prj = QgsProject.instance()
         found_target = None
         for lyr in prj.mapLayers().values():
-            if lyr.type() == QgsVectorLayer.VectorLayer and lyr.geometryType() == QgsWkbTypes.PolygonGeometry:
+            if lyr.type() == QgsVectorLayer.LayerType.VectorLayer and lyr.geometryType() == QgsWkbTypes.GeometryType.PolygonGeometry:
                 self.cmb_src.addItem(lyr.name(), lyr)
                 if '_runght' in lyr.name().lower() or 'runght' in lyr.name().lower():
                     found_target = lyr
@@ -978,9 +978,9 @@ class MultiRegionAtlasDialog(QDialog):
         """Bọc widget trong QScrollArea để chống tràn và chống chồng đè trên mọi màn hình."""
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         scroll.setStyleSheet("background: transparent;")
         scroll.setWidget(widget)
         return scroll
@@ -1205,15 +1205,15 @@ class MultiRegionAtlasDialog(QDialog):
         self.tbl_regions.setHorizontalHeaderLabels([
             "Vùng", "Tên vùng (Có thể sửa)", "Tiểu khu", "Số lô", "Diện tích (ha)", "Khổ giấy in", "Tỷ lệ (Có thể sửa)", "Thao tác"
         ])
-        self.tbl_regions.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.tbl_regions.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.tbl_regions.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.tbl_regions.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.tbl_regions.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.tbl_regions.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
-        self.tbl_regions.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
-        self.tbl_regions.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
-        self.tbl_regions.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tbl_regions.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_regions.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.tbl_regions.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_regions.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_regions.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_regions.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_regions.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_regions.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_regions.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tbl_regions.setStyleSheet("QTableWidget { background-color: #ffffff; gridline-color: #e0e0e0; }")
         self.tbl_regions.setMinimumHeight(175)
         self.tbl_regions.setMaximumHeight(320)
@@ -1291,13 +1291,13 @@ class MultiRegionAtlasDialog(QDialog):
         # 2 Nút hành động lớn
         btn_create_movable = QPushButton("🚀 1. Tạo Khung Bản đồ Trích lục Di động (Mở Layout và Sinh lớp Khung)")
         btn_create_movable.setStyleSheet(BUTTON_HERO_STYLE)
-        btn_create_movable.setCursor(Qt.PointingHandCursor)
+        btn_create_movable.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_create_movable.clicked.connect(self._create_movable_frame)
         l_mv.addWidget(btn_create_movable)
 
         btn_sync_movable = QPushButton("🎯 2. Định vị Khung bản đồ Layout theo Vùng đang chọn trên QGIS")
         btn_sync_movable.setStyleSheet(BUTTON_PRIMARY_STYLE)
-        btn_sync_movable.setCursor(Qt.PointingHandCursor)
+        btn_sync_movable.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_sync_movable.setToolTip("Quét chọn các lô rừng trên bản đồ QGIS và bấm nút này để khung bản đồ Layout tức thì bay tới căn giữa vào vùng đó.")
         btn_sync_movable.clicked.connect(self._sync_movable_frame)
         l_mv.addWidget(btn_sync_movable)
@@ -1318,7 +1318,7 @@ class MultiRegionAtlasDialog(QDialog):
         prj = QgsProject.instance()
         found = None
         for lyr in prj.mapLayers().values():
-            if lyr.type() == QgsVectorLayer.VectorLayer and lyr.geometryType() == QgsWkbTypes.PolygonGeometry:
+            if lyr.type() == QgsVectorLayer.LayerType.VectorLayer and lyr.geometryType() == QgsWkbTypes.GeometryType.PolygonGeometry:
                 self.cmb_src.addItem(lyr.name(), lyr)
                 if self.default_layer and lyr == self.default_layer:
                     found = lyr
@@ -1337,7 +1337,7 @@ class MultiRegionAtlasDialog(QDialog):
             QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp Hiện trạng rừng nguồn!")
             return
 
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             QApplication.processEvents()
             k = self.spn_clusters.value()
@@ -1373,7 +1373,7 @@ class MultiRegionAtlasDialog(QDialog):
             return
 
         ps = self._get_multi_page_size()
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             QApplication.processEvents()
             regions = read_user_drawn_envelopes(QgsProject.instance(), lyr, page_size=ps)
@@ -1418,7 +1418,7 @@ class MultiRegionAtlasDialog(QDialog):
             QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp Hiện trạng rừng nguồn!")
             return
 
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             QApplication.processEvents()
             tk_stats = get_layer_tieu_khu_stats(lyr)
@@ -1523,7 +1523,7 @@ class MultiRegionAtlasDialog(QDialog):
         self.clusters_data[row]['page_size'] = page_size
 
         r = self.clusters_data[row]
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             QApplication.processEvents()
             ok, msg, l_item = create_single_region_print_layout(
@@ -1569,8 +1569,8 @@ class MultiRegionAtlasDialog(QDialog):
         for row, c in enumerate(data):
             # Cột 0: STT Vùng
             item_stt = QTableWidgetItem(f"Vùng {c['stt']}")
-            item_stt.setFlags(item_stt.flags() & ~Qt.ItemIsEditable)
-            item_stt.setTextAlignment(Qt.AlignCenter)
+            item_stt.setFlags(item_stt.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            item_stt.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.tbl_regions.setItem(row, 0, item_stt)
 
             # Cột 1: Tên vùng (Cho phép sửa)
@@ -1584,20 +1584,20 @@ class MultiRegionAtlasDialog(QDialog):
 
             # Cột 2: Tiểu khu
             item_tk = QTableWidgetItem(c.get('tks_str', ''))
-            item_tk.setTextAlignment(Qt.AlignCenter)
-            item_tk.setFlags(item_tk.flags() & ~Qt.ItemIsEditable)
+            item_tk.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item_tk.setFlags(item_tk.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.tbl_regions.setItem(row, 2, item_tk)
 
             # Cột 3: Số lô
             item_lots = QTableWidgetItem(str(c.get('lot_count', 0)))
-            item_lots.setTextAlignment(Qt.AlignCenter)
-            item_lots.setFlags(item_lots.flags() & ~Qt.ItemIsEditable)
+            item_lots.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item_lots.setFlags(item_lots.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.tbl_regions.setItem(row, 3, item_lots)
 
             # Cột 4: Diện tích
             item_area = QTableWidgetItem(f"{c.get('area_ha', 0.0):,.1f}")
-            item_area.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            item_area.setFlags(item_area.flags() & ~Qt.ItemIsEditable)
+            item_area.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            item_area.setFlags(item_area.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.tbl_regions.setItem(row, 4, item_area)
 
             # Cột 5: Khổ giấy in (ComboBox riêng cho từng vùng)
@@ -1624,7 +1624,7 @@ class MultiRegionAtlasDialog(QDialog):
             scale_val = c.get('scale', 10000)
 
             item_scale = QTableWidgetItem(f"1:{scale_val:,}")
-            item_scale.setTextAlignment(Qt.AlignCenter)
+            item_scale.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             item_scale.setForeground(QColor("#b71c1c"))
             s_font = item_scale.font()
             s_font.setBold(True)
@@ -1676,7 +1676,7 @@ class MultiRegionAtlasDialog(QDialog):
         elif "50.000" in sc_text:
             scale = 50000
 
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             QApplication.processEvents()
             ok, msg, layout = create_movable_frame_layout(
@@ -1745,9 +1745,9 @@ class ThaiMapperDialog(QDialog):
         """Bọc tab widget trong QScrollArea để chống tràn giao diện trên mọi màn hình."""
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         scroll.setStyleSheet("background: transparent;")
         scroll.setWidget(widget)
         return scroll
@@ -1795,7 +1795,7 @@ class ThaiMapperDialog(QDialog):
         self._build_tab6_help()
 
         # Bố trí tên các Tab xuống 2 dòng để ngắn gọn, cân đối, không bao giờ bị tràn
-        self.tabs.setElideMode(Qt.ElideNone)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
         self.tabs.addTab(self._wrap_in_scroll(self.tab1_converter), "1. Chuẩn hóa\ndữ liệu")
         self.tabs.addTab(self._wrap_in_scroll(self.tab2_topology), "2. Sửa lỗi\nTopology")
         self.tabs.addTab(self._wrap_in_scroll(self.tab3_layout), "3. Biên tập\nBản đồ Xã")
@@ -1853,7 +1853,7 @@ class ThaiMapperDialog(QDialog):
         h_sel = QHBoxLayout()
         h_sel.setSpacing(8)
         self.cmb_conv_layer = QComboBox()
-        self.cmb_conv_layer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_conv_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         h_sel.addWidget(self.cmb_conv_layer, 1)
 
         btn_browse_file = QPushButton("Duyệt tệp (.tab/.shp)...")
@@ -1868,7 +1868,7 @@ class ThaiMapperDialog(QDialog):
         grid_gpkg.addWidget(lbl_prov, 1, 0)
 
         self.cmb_province = QComboBox()
-        self.cmb_province.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_province.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         for p in VN2000_PROVINCES:
             tag = " [Ưu tiên Lâm nghiệp]" if p.get("is_forest_key") else ""
             epsg_str = f" - {p['epsg']}" if p.get("epsg") else ""
@@ -1931,7 +1931,7 @@ class ThaiMapperDialog(QDialog):
         grid_font.addWidget(lbl_font_lyr, 0, 0)
 
         self.cmb_font_layer = QComboBox()
-        self.cmb_font_layer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_font_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         grid_font.addWidget(self.cmb_font_layer, 0, 1)
 
         lbl_enc = QLabel("Bảng mã nguồn hiện tại:")
@@ -1982,7 +1982,7 @@ class ThaiMapperDialog(QDialog):
         grid_clean.addWidget(lbl_clean_lyr, 0, 0)
 
         self.cmb_clean_layer = QComboBox()
-        self.cmb_clean_layer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_clean_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         grid_clean.addWidget(self.cmb_clean_layer, 0, 1)
 
         l_clean.addLayout(grid_clean)
@@ -2029,7 +2029,7 @@ class ThaiMapperDialog(QDialog):
         h_top.addWidget(lbl_poly)
 
         self.cmb_topo_layer = QComboBox()
-        self.cmb_topo_layer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_topo_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         h_top.addWidget(self.cmb_topo_layer, 1)
 
         btn_refresh = QPushButton("Làm mới")
@@ -2061,10 +2061,10 @@ class ThaiMapperDialog(QDialog):
         # 3. Bảng Tóm tắt lỗi
         self.tbl_summary = QTableWidget(0, 4)
         self.tbl_summary.setHorizontalHeaderLabels(["Loại lỗi", "Số lượng", "Mức độ", "Sửa"])
-        self.tbl_summary.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.tbl_summary.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.tbl_summary.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.tbl_summary.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.tbl_summary.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.tbl_summary.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_summary.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_summary.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_summary.verticalHeader().setVisible(False)
         self.tbl_summary.setMinimumHeight(110)
         self.tbl_summary.setMaximumHeight(150)
@@ -2073,12 +2073,12 @@ class ThaiMapperDialog(QDialog):
         # 4. Bảng Chi tiết lỗi
         self.tbl_details = QTableWidget(0, 6)
         self.tbl_details.setHorizontalHeaderLabels(["#", "Loại lỗi", "FID", "Chi tiết", "Diện tích (m²)", "Bỏ qua"])
-        self.tbl_details.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.tbl_details.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.tbl_details.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.tbl_details.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
-        self.tbl_details.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.tbl_details.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        self.tbl_details.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_details.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_details.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_details.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.tbl_details.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_details.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_details.verticalHeader().setVisible(False)
         self.tbl_details.setMinimumHeight(200)
         self.tbl_details.cellClicked.connect(self._on_error_cell_clicked)
@@ -2459,7 +2459,7 @@ class ThaiMapperDialog(QDialog):
         lbl_nav.setStyleSheet("border: none; background: transparent;")
         btn_nav = QPushButton("Mở Tab Trích lục Biến động và Vi phạm ➔")
         btn_nav.setStyleSheet(BUTTON_ACCENT_STYLE)
-        btn_nav.setCursor(Qt.PointingHandCursor)
+        btn_nav.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_nav.clicked.connect(lambda: self.tabs.setCurrentIndex(3))
         h_nav.addWidget(lbl_nav, 1)
         h_nav.addWidget(btn_nav)
@@ -2518,7 +2518,7 @@ class ThaiMapperDialog(QDialog):
         lbl_lyr.setFixedWidth(130)
         self.cmb_vv_layer = QComboBox()
         self.cmb_vv_layer.setView(QListView())
-        self.cmb_vv_layer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_vv_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         btn_re_lyr = QPushButton("🔄 Làm mới")
         btn_re_lyr.setStyleSheet(BUTTON_SECONDARY_STYLE + " QPushButton { padding: 4px 4px; font-size: 8.5pt; }")
@@ -2707,7 +2707,7 @@ class ThaiMapperDialog(QDialog):
         # Nút Hero Chính: Trích lục vùng đang chọn (Tông Xanh lá đậm đồng nhất)
         btn_run_trichluc = QPushButton("TRÍCH LỤC VÙNG ĐANG CHỌN (SƠ ĐỒ VI PHẠM / BIẾN ĐỘNG)")
         btn_run_trichluc.setStyleSheet(BUTTON_HERO_STYLE)
-        btn_run_trichluc.setCursor(Qt.PointingHandCursor)
+        btn_run_trichluc.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_run_trichluc.clicked.connect(self._run_trichluc_vipham_layout)
         l_act.addWidget(btn_run_trichluc)
 
@@ -2742,7 +2742,7 @@ class ThaiMapperDialog(QDialog):
         grid_s.addWidget(lbl_s_lyr, 0, 0)
 
         self.cmb_stat_layer = QComboBox()
-        self.cmb_stat_layer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_stat_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.cmb_stat_layer.currentIndexChanged.connect(self._on_stat_layer_changed)
         grid_s.addWidget(self.cmb_stat_layer, 0, 1)
 
@@ -2755,7 +2755,7 @@ class ThaiMapperDialog(QDialog):
         h_owner = QHBoxLayout()
         h_owner.setSpacing(12)
         self.cmb_stat_owner = QComboBox()
-        self.cmb_stat_owner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_stat_owner.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.cmb_stat_owner.addItem("[Tất cả chủ rừng - Không lọc]")
         h_owner.addWidget(self.cmb_stat_owner, 1)
 
@@ -2815,7 +2815,7 @@ class ThaiMapperDialog(QDialog):
         grid_k.addWidget(lbl_k_lyr, 0, 0)
 
         self.cmb_kml_layer = QComboBox()
-        self.cmb_kml_layer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_kml_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.cmb_kml_layer.currentIndexChanged.connect(self._on_kml_layer_changed)
         grid_k.addWidget(self.cmb_kml_layer, 0, 1)
 
@@ -2828,7 +2828,7 @@ class ThaiMapperDialog(QDialog):
         h_kml_owner = QHBoxLayout()
         h_kml_owner.setSpacing(12)
         self.cmb_kml_owner = QComboBox()
-        self.cmb_kml_owner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cmb_kml_owner.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.cmb_kml_owner.addItem("[Tất cả chủ rừng - Không lọc]")
         h_kml_owner.addWidget(self.cmb_kml_owner, 1)
 
@@ -2992,7 +2992,7 @@ class ThaiMapperDialog(QDialog):
             <b style="color: #1b5e20; font-size: 10pt;">6. THÔNG TIN HỆ THỐNG VÀ BẢN QUYỀN</b><br/>
             <div style="font-size: 9pt; margin-top: 4px; line-height: 1.55;">
               <b>Bản quyền phần mềm:</b> © <b>Y Thái Niê</b> | Email: <a href="mailto:ythainie.mt09@gmail.com" style="color: #1b5e20; text-decoration: none; font-weight: bold;">ythainie.mt09@gmail.com</a><br/>
-              <b>Phiên bản:</b> Thai Mapper Plugin v3.2.1 Professional<br/>
+              <b>Phiên bản:</b> Thai Mapper Plugin v3.2.3 Professional<br/>
               <b>Tương thích:</b> QGIS 3.28, 3.34, 3.40, 3.44+ LTR (Python 3 / PyQt5)
             </div>
           </div>
@@ -3013,8 +3013,8 @@ class ThaiMapperDialog(QDialog):
         - Tất cả đều tự động ưu tiên chọn sẵn lớp _runght nếu có.
         """
         all_layers = list(QgsProject.instance().mapLayers().values())
-        vector_layers = [l for l in all_layers if isinstance(l, QgsVectorLayer) and l.isValid()]
-        polygon_layers = [l for l in vector_layers if l.geometryType() == 2]
+        vector_layers = [lyr for lyr in all_layers if isinstance(lyr, QgsVectorLayer) and lyr.isValid()]
+        polygon_layers = [lyr for lyr in vector_layers if lyr.geometryType() == 2]
 
         # 1. Combos nhận tất cả Vector (Tab 1: Chuyển GPKG, Đổi Font chữ, Làm sạch thuộc tính)
         tab1_combos = [self.cmb_conv_layer, self.cmb_font_layer, self.cmb_clean_layer]
@@ -3082,7 +3082,7 @@ class ThaiMapperDialog(QDialog):
             try:
                 lyr.selectionChanged.connect(self._update_selected_hint)
             except Exception as err:
-                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
             self._update_selected_hint()
             self._suggest_xa_scale()
 
@@ -3276,10 +3276,10 @@ class ThaiMapperDialog(QDialog):
             f"• Xóa khoảng trắng thừa (strip) trên toàn bộ các cột dạng chuỗi.\n"
             f"• Tuyệt đối GIỮ NGUYÊN chữ hoa/thường của cột mã LDLR (ví dụ: 'txk', 'TXK', 'ns' để đồng bộ FRMS).\n"
             f"• Chuẩn hóa cột diện tích 'dtich' về số thực (Double, 2 số thập phân), tự động tính từ diện tích hình học nếu ô rỗng hoặc <= 0.",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes
         )
-        if confirm != QMessageBox.Yes:
+        if confirm != QMessageBox.StandardButton.Yes:
             return
 
         self.lbl_status.setText(f"⏳ Đang làm sạch thuộc tính cho lớp '{lyr.name()}'...")
@@ -3335,7 +3335,7 @@ class ThaiMapperDialog(QDialog):
             self.tbl_summary.setItem(row, 2, sev_item)
 
             chk_item = QTableWidgetItem()
-            chk_item.setCheckState(Qt.Checked)
+            chk_item.setCheckState(Qt.CheckState.Checked)
             self.tbl_summary.setItem(row, 3, chk_item)
             row += 1
 
@@ -3350,7 +3350,7 @@ class ThaiMapperDialog(QDialog):
             self.tbl_details.setItem(idx, 4, QTableWidgetItem(str(err.area_m2)))
 
             chk_ignore = QTableWidgetItem()
-            chk_ignore.setCheckState(Qt.Unchecked)
+            chk_ignore.setCheckState(Qt.CheckState.Unchecked)
             self.tbl_details.setItem(idx, 5, chk_ignore)
 
         self.lbl_status.setText(f"<span style='color: #e65100; font-weight: bold;'>!</span> Đã phát hiện {len(errors)} vấn đề cần lưu ý.")
@@ -3400,7 +3400,7 @@ class ThaiMapperDialog(QDialog):
         sym = QgsMarkerSymbol()
         sym.deleteSymbolLayer(0)
         sl = QgsSimpleMarkerSymbolLayer()
-        sl.setShape(QgsSimpleMarkerSymbolLayer.Diamond)
+        sl.setShape(QgsSimpleMarkerSymbolLayer.Shape.Diamond)
         sl.setSize(5.5)
         sl.setColor(QColor(255, 0, 0, 220))
         sl.setStrokeColor(QColor(255, 255, 255))
@@ -3445,7 +3445,7 @@ class ThaiMapperDialog(QDialog):
             try:
                 apply_style_runght(res_layer)
             except Exception as err:
-                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Sửa lỗi Topology hoàn tất!")
@@ -3466,7 +3466,7 @@ class ThaiMapperDialog(QDialog):
             try:
                 apply_style_runght(res_layer)
             except Exception as err:
-                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Tách Singlepart thành công!")
@@ -3487,7 +3487,7 @@ class ThaiMapperDialog(QDialog):
             try:
                 apply_style_runght(res_layer)
             except Exception as err:
-                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Lấp lỗ rỗng hoàn tất!")
@@ -3508,7 +3508,7 @@ class ThaiMapperDialog(QDialog):
             try:
                 apply_style_runght(res_layer)
             except Exception as err:
-                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Hút dính ranh giới hoàn tất!")
@@ -3530,7 +3530,7 @@ class ThaiMapperDialog(QDialog):
             try:
                 apply_style_runght(res_layer)
             except Exception as err:
-                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Đánh số lô tự động hoàn tất!")
@@ -3567,11 +3567,11 @@ class ThaiMapperDialog(QDialog):
             if active_lyr and isinstance(active_lyr, QgsVectorLayer) and active_lyr.geometryType() == 2:
                 runght_lyr = active_lyr
             else:
-                for l in QgsProject.instance().mapLayers().values():
-                    if isinstance(l, QgsVectorLayer) and l.geometryType() == 2:
-                        fnames = [f.name().lower() for f in l.fields()]
+                for lyr in QgsProject.instance().mapLayers().values():
+                    if isinstance(lyr, QgsVectorLayer) and lyr.geometryType() == 2:
+                        fnames = [f.name().lower() for f in lyr.fields()]
                         if 'ldlr' in fnames:
-                            runght_lyr = l
+                            runght_lyr = lyr
                             break
 
         if not runght_lyr:
@@ -3612,7 +3612,7 @@ class ThaiMapperDialog(QDialog):
                 organize_project_layers(QgsProject.instance(), interactive=False)
                 completed_steps.append("Đã sắp xếp 5 mức lớp TCVN 11565 và gom nhóm ẩn lớp dư")
             except Exception as err:
-                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
 
         # 1. Tô màu LDLR & cấu hình cỡ chữ nhãn phân số tự động theo tỷ lệ
         if step_col:
@@ -3627,7 +3627,7 @@ class ThaiMapperDialog(QDialog):
             try:
                 optimize_layer_tree_order(QgsProject.instance())
             except Exception as err:
-                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
             completed_steps.append("Đã tạo nhãn đồ họa Tiểu khu, Khoảnh & chuẩn hóa ranh giới, địa hình")
 
         # 4. Tạo Print Layout Chuẩn Quốc Gia
@@ -3640,9 +3640,9 @@ class ThaiMapperDialog(QDialog):
                     self, "Chưa chọn đối tượng",
                     "Bạn đang bật tùy chọn 'Chỉ biên tập theo vùng đang chọn', nhưng trên bản đồ chưa có đối tượng nào được chọn.\n\n"
                     "Bạn có muốn tiếp tục biên tập cho TOÀN BỘ XÃ không?",
-                    QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes
                 )
-                if reply == QMessageBox.No:
+                if reply == QMessageBox.StandardButton.No:
                     self.lbl_status.setText("⚠️ Đã hủy biên tập: Vui lòng quét chọn các lô rừng trên bản đồ trước.")
                     return
                 selected_only = False
@@ -3727,11 +3727,11 @@ class ThaiMapperDialog(QDialog):
             if active_lyr and isinstance(active_lyr, QgsVectorLayer) and active_lyr.geometryType() == 2:
                 runght_lyr = active_lyr
             else:
-                for l in QgsProject.instance().mapLayers().values():
-                    if isinstance(l, QgsVectorLayer) and l.geometryType() == 2:
-                        fnames = [f.name().lower() for f in l.fields()]
+                for lyr in QgsProject.instance().mapLayers().values():
+                    if isinstance(lyr, QgsVectorLayer) and lyr.geometryType() == 2:
+                        fnames = [f.name().lower() for f in lyr.fields()]
                         if 'ldlr' in fnames:
-                            runght_lyr = l
+                            runght_lyr = lyr
                             break
 
         if not runght_lyr:
@@ -3766,7 +3766,7 @@ class ThaiMapperDialog(QDialog):
             scale_txt = self.cmb_scale.currentText().replace("1 :", "").replace("1:", "").replace(",", "").replace(".", "").strip()
             scale_val = int(scale_txt)
         except Exception as err:
-            QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+            QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
         dlg = TkKhLabelConfigDialog(self, default_scale=scale_val)
         dlg.exec_()
 
@@ -3777,7 +3777,7 @@ class ThaiMapperDialog(QDialog):
             scale_txt = self.cmb_scale.currentText().replace("1 :", "").replace("1:", "").replace(",", "").replace(".", "").strip()
             scale_val = int(scale_txt)
         except Exception as err:
-            QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+            QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
         dlg = ParcelLabelConfigDialog(self, default_scale=scale_val)
         dlg.exec_()
 
@@ -3977,7 +3977,7 @@ class ThaiMapperDialog(QDialog):
         self.lbl_status.setText("⏳ Đang khởi tạo Print Layout Hiện trường Đầy đủ...")
         QApplication.processEvents()
 
-        l = create_vuviec_print_layout(
+        create_vuviec_print_layout(
             QgsProject.instance(),
             title=title,
             location=location,

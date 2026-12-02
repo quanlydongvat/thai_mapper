@@ -12,8 +12,8 @@ Mô tả: Banner nghệ thuật thiên nhiên Lâm nghiệp chuyên nghiệp:
 
 import math
 import os
-from PyQt5.QtWidgets import QFrame
-from PyQt5.QtGui import (
+from qgis.PyQt.QtWidgets import QFrame
+from qgis.PyQt.QtGui import (
     QPainter,
     QPainterPath,
     QColor,
@@ -23,7 +23,7 @@ from PyQt5.QtGui import (
     QBrush,
     QPixmap
 )
-from PyQt5.QtCore import Qt, QTimer, QPointF, QRectF
+from qgis.PyQt.QtCore import Qt, QTimer, QPointF, QRectF
 
 
 class ForestHeaderBanner(QFrame):
@@ -82,7 +82,7 @@ class ForestHeaderBanner(QFrame):
         p.scale(scale, scale)
 
         # 1. Thân cây & Rễ cây cổ thụ bám sâu vào triền đồi
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(10, 38, 16))
         trunk = QPainterPath()
         trunk.moveTo(-8, 0)
@@ -107,7 +107,7 @@ class ForestHeaderBanner(QFrame):
         p.setPen(QPen(QColor(24, 78, 36, 170), 0.9))
         p.drawLine(QPointF(-2, -26), QPointF(-4, -6))
         p.drawLine(QPointF(1, -24), QPointF(2, -4))
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
 
         # 2. Vòm tán lá đa tầng xum xuê râm mát
         # Tầng dưới sẫm màu
@@ -144,7 +144,7 @@ class ForestHeaderBanner(QFrame):
         # Nhịp nhấp nhô nhẹ của thân người khi bước
         body_dy = -abs(stride_phase) * 0.8
 
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
 
         # 1. Ba lô tuần tra sau lưng
         p.setBrush(c_backpack)
@@ -155,7 +155,7 @@ class ForestHeaderBanner(QFrame):
         # Dây đeo ba lô
         p.setPen(QPen(c_highlight, 0.6))
         p.drawLine(QPointF(-2.5, -18 + body_dy), QPointF(0.5, -13 + body_dy))
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
 
         # 2. Thân người (Áo dã chiến kiểm lâm hơi cúi nhẹ khi sải bước)
         p.setBrush(c_body)
@@ -210,7 +210,7 @@ class ForestHeaderBanner(QFrame):
             # Gậy tuần tra
             p.setPen(QPen(QColor(180, 220, 180, 220), 1.0))
             p.drawLine(QPointF(4 + stride_phase * 0.8, -14 + body_dy), QPointF(7 + stride_phase * 1.2, 0))
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
         else:
             arm = QPainterPath()
             arm.moveTo(1, -18 + body_dy)
@@ -257,7 +257,7 @@ class ForestHeaderBanner(QFrame):
         c_backpack = QColor(14, 48, 22)
         c_hat = QColor(8, 38, 17)
 
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
 
         # Ba lô đặt cạnh hoặc tựa sau lưng
         p.setBrush(c_backpack)
@@ -322,8 +322,8 @@ class ForestHeaderBanner(QFrame):
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         w = self.width()
         h = self.height()
 
@@ -345,7 +345,7 @@ class ForestHeaderBanner(QFrame):
         sun_grad.setColorAt(0.0, QColor(255, 250, 205, 55))
         sun_grad.setColorAt(0.5, QColor(200, 255, 210, 25))
         sun_grad.setColorAt(1.0, QColor(200, 255, 210, 0))
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(sun_grad)
         p.drawEllipse(int(w - 240), -40, 180, 180)
 
@@ -372,7 +372,7 @@ class ForestHeaderBanner(QFrame):
         p.drawPath(mount2)
 
         # 5. Rừng cây xanh mướt đa tầng tán nhấp nhô ven chân trời
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
 
         # 5.1. Tầng cây xa (Xanh thẫm đan xen thông và sa mộc)
         p.setBrush(QColor(22, 95, 45, 215))
@@ -407,7 +407,7 @@ class ForestHeaderBanner(QFrame):
                 p.setBrush(QColor(36, 148, 68, 235))
 
         # 6. Triền đồi / Lối mòn tuần tra uốn lượn ven rừng
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(24, 105, 48, 245))
         trail = QPainterPath()
         trail_start_x = max(int(w * 0.45), 480)
@@ -473,9 +473,9 @@ class ForestHeaderBanner(QFrame):
 
         bird_pen = QPen(QColor(245, 255, 245, 230))
         bird_pen.setWidthF(1.7)
-        bird_pen.setCapStyle(Qt.RoundCap)
+        bird_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p.setPen(bird_pen)
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
 
         for bx, by, scale, wdy in birds:
             if -40 <= bx <= w + 40:
@@ -487,7 +487,7 @@ class ForestHeaderBanner(QFrame):
 
         # 9. Viền sáng bóng bẩy viền ngoài Header Banner
         p.setPen(QPen(QColor(129, 212, 150, 100), 1.5))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(1, 1, w - 2, h - 2, 9, 9)
 
         # 10. Logo Chính thức T&M (Trong suốt, không khung nền trắng, không viền)
@@ -500,7 +500,7 @@ class ForestHeaderBanner(QFrame):
             p.drawPixmap(logo_rect.toRect(), self._logo_pixmap)
             p.restore()
         else:
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#81c784"))
             t_icon = QPainterPath()
             t_icon.moveTo(42, 18)
@@ -521,24 +521,24 @@ class ForestHeaderBanner(QFrame):
         p.setPen(QColor("#ffffff"))
         title_font = QFont("Segoe UI", 14)
         title_font.setBold(True)
-        title_font.setLetterSpacing(QFont.AbsoluteSpacing, 0.8)
+        title_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.8)
         p.setFont(title_font)
         p.drawText(80, 32, "THAI MAPPER")
 
-        # Huy hiệu PRO v3.2.1
+        # Huy hiệu PRO v3.2.3
         pro_rect_x = 222
         pro_rect_y = 17
         p.setBrush(QColor(255, 255, 255, 45))
         p.setPen(QPen(QColor(165, 214, 167, 140), 1))
         p.drawRoundedRect(pro_rect_x, pro_rect_y, 66, 19, 9, 9)
 
-        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        p.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
         p.setPen(QColor("#e8f5e9"))
-        p.drawText(pro_rect_x + 8, pro_rect_y + 14, "PRO v3.2.1")
+        p.drawText(pro_rect_x + 8, pro_rect_y + 14, "PRO v3.2.3")
 
         # Phụ đề 1: Chức năng cốt lõi
         sub1_font = QFont("Segoe UI", 9)
-        sub1_font.setWeight(QFont.DemiBold)
+        sub1_font.setWeight(QFont.Weight.DemiBold)
         p.setFont(sub1_font)
         p.setPen(QColor("#c8e6c9"))
         p.drawText(80, 49, "Công cụ Biên tập Bản đồ & Theo dõi Diễn biến Rừng trên QGIS")
@@ -557,6 +557,6 @@ class ForestHeaderBanner(QFrame):
         p.setPen(QPen(QColor(129, 199, 132, 110), 1))
         p.drawRoundedRect(badge_x, badge_y, badge_w, badge_h, 16, 16)
 
-        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        p.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
         p.setPen(QColor("#f1f8e9"))
         p.drawText(badge_x + 12, badge_y + 20, "🌲  LÂM NGHIỆP VIỆT NAM  🌲")

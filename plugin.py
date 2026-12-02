@@ -6,8 +6,8 @@ Quản lý vòng đời plugin: nạp thanh công cụ, menu, và khởi chạy 
 
 import os
 from qgis.core import QgsMessageLog, Qgis
-from PyQt5.QtWidgets import QAction, QMessageBox
-from PyQt5.QtGui import QIcon
+from qgis.PyQt.QtWidgets import QMessageBox
+from qgis.PyQt.QtGui import QAction, QIcon
 from .core.styler import import_thai_mapper_style_to_qgis
 
 
@@ -69,7 +69,7 @@ class ThaiMapper:
             if "Thai Mapper TCVN11565-2016" not in style.tags():
                 import_thai_mapper_style_to_qgis()
         except Exception as err:
-            QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.Info)
+            QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
 
     def unload(self):
         """Dọn dẹp và gỡ bỏ Action khỏi thanh công cụ và Menu khi tắt plugin."""
