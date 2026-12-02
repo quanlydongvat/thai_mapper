@@ -2992,7 +2992,7 @@ class ThaiMapperDialog(QDialog):
             <b style="color: #1b5e20; font-size: 10pt;">6. THÔNG TIN HỆ THỐNG VÀ BẢN QUYỀN</b><br/>
             <div style="font-size: 9pt; margin-top: 4px; line-height: 1.55;">
               <b>Bản quyền phần mềm:</b> © <b>Y Thái Niê</b> | Email: <a href="mailto:ythainie.mt09@gmail.com" style="color: #1b5e20; text-decoration: none; font-weight: bold;">ythainie.mt09@gmail.com</a><br/>
-              <b>Phiên bản:</b> Thai Mapper Plugin v3.2.3 Professional<br/>
+              <b>Phiên bản:</b> Thai Mapper Plugin v3.2.4 Professional<br/>
               <b>Tương thích:</b> QGIS 3.28, 3.34, 3.40, 3.44+ LTR (Python 3 / PyQt5)
             </div>
           </div>
@@ -3256,7 +3256,7 @@ class ThaiMapperDialog(QDialog):
     def _open_batch_convert_dialog(self):
         """Mở hộp thoại chuyển đổi hàng loạt cả thư mục (.tab/.shp -> .gpkg)."""
         dlg = BatchConvertGpkgDialog(self, default_province_idx=self.cmb_province.currentIndex())
-        dlg.exec_()
+        dlg.exec()
         self._refresh_all_layer_combos()
 
     def _run_clean_attributes(self):
@@ -3695,7 +3695,7 @@ class ThaiMapperDialog(QDialog):
         dlg = MultiRegionAtlasDialog(
             self.iface, parent=self, default_layer=lyr, default_xa=xa, default_year=yr, default_tinh=tinh
         )
-        dlg.exec_()
+        dlg.exec()
 
     def _run_sync_movable_frame(self):
         """Định vị Khung bản đồ Layout theo vùng đang chọn trên QGIS."""
@@ -3768,7 +3768,7 @@ class ThaiMapperDialog(QDialog):
         except Exception as err:
             QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
         dlg = TkKhLabelConfigDialog(self, default_scale=scale_val)
-        dlg.exec_()
+        dlg.exec()
 
     def _open_parcel_label_dialog(self):
         """Mở hộp thoại cấu hình Tạo lớp Nhãn lô độc lập chuẩn TCVN 11565."""
@@ -3779,7 +3779,7 @@ class ThaiMapperDialog(QDialog):
         except Exception as err:
             QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
         dlg = ParcelLabelConfigDialog(self, default_scale=scale_val)
-        dlg.exec_()
+        dlg.exec()
 
     def _run_text_labels_only(self):
         layers_map = find_project_layers(QgsProject.instance())

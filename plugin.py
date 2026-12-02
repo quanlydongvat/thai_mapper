@@ -104,7 +104,7 @@ class ThaiMapper:
         importlib.reload(layer_organizer)
         importlib.reload(dialog)
         self.dialog = dialog.ThaiMapperDialog(self.iface, self.iface.mainWindow())
-        self.dialog.exec_()
+        self.dialog.exec()
 
     def import_styles(self):
         """Kích hoạt nạp bộ style TCVN 11565 trực tiếp từ menu."""

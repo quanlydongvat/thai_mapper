@@ -6,4 +6,18 @@ Mô tả: Alias chuyển tiếp sang thai_mapper.dialog để đảm bảo tươ
        với các cấu trúc gọi tên giao diện.
 """
 
-from .dialog import *
+from .dialog import (
+    BatchConvertGpkgDialog,
+    MultiRegionAtlasDialog,
+    ParcelLabelConfigDialog,
+    ThaiMapperDialog,
+    TkKhLabelConfigDialog,
+)
+
+__all__ = [
+    "BatchConvertGpkgDialog",
+    "MultiRegionAtlasDialog",
+    "ParcelLabelConfigDialog",
+    "ThaiMapperDialog",
+    "TkKhLabelConfigDialog",
+]
