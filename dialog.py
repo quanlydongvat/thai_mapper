@@ -1802,7 +1802,7 @@ class ThaiMapperDialog(QDialog):
         self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
         self.tabs.addTab(self._wrap_in_scroll(self.tab1_converter), "1. Chuẩn hóa\ndữ liệu")
         self.tabs.addTab(self._wrap_in_scroll(self.tab2_topology), "2. Sửa lỗi\nTopology")
-        self.tabs.addTab(self._wrap_in_scroll(self.tab3_layout), "3. Biên tập\nBản đồ Xã")
+        self.tabs.addTab(self._wrap_in_scroll(self.tab3_layout), "3. Biên tập\nBản đồ")
         self.tabs.addTab(self._wrap_in_scroll(self.tab4_trichluc), "4. Trích lục\nVi phạm")
         self.tabs.addTab(self._wrap_in_scroll(self.tab5_export), "5. Thống kê\nThực địa")
         self.tabs.addTab(self.tab6_help, "6. Hướng dẫn\nsử dụng")
@@ -2227,8 +2227,8 @@ class ThaiMapperDialog(QDialog):
         layout.setContentsMargins(14, 12, 18, 12)
         layout.setSpacing(12)
 
-        # KHUNG 1: Biên tập cấp xã
-        grp_xa = QGroupBox("1. Biên tập Bản đồ Cấp Xã (Chuẩn Quốc gia TCVN 11565 và Thông tư 16/2025)")
+        # KHUNG 1: Biên tập bản đồ lâm nghiệp
+        grp_xa = QGroupBox("1. Biên tập Bản đồ Lâm nghiệp (Chuẩn Quốc gia TCVN 11565 và Thông tư 16/2025)")
         l_xa = QVBoxLayout(grp_xa)
         l_xa.setSpacing(10)
 
@@ -2361,7 +2361,7 @@ class ThaiMapperDialog(QDialog):
         h_run_btns = QHBoxLayout()
         h_run_btns.setSpacing(10)
 
-        btn_run_bientap = QPushButton("Chạy Biên tập Cấp Xã (1-Click Đầy đủ TCVN 11565)")
+        btn_run_bientap = QPushButton("Chạy Biên tập Bản đồ (1-Click Đầy đủ TCVN 11565)")
         btn_run_bientap.setStyleSheet(BUTTON_HERO_STYLE)
         btn_run_bientap.clicked.connect(self._run_full_bientap_xa)
         h_run_btns.addWidget(btn_run_bientap, 3)
@@ -2707,6 +2707,30 @@ class ThaiMapperDialog(QDialog):
         h_chk.addStretch()
         l_sym.addLayout(h_chk)
 
+        # Hàng tùy chọn đánh số đỉnh & bảng tọa độ VN-2000
+        h_vtx = QHBoxLayout()
+        h_vtx.setSpacing(10)
+        self.chk_vv_vertex_table = QCheckBox("Đánh số đỉnh lô vi phạm (1..N) và tạo Bảng tọa độ đỉnh (X, Y)")
+        self.chk_vv_vertex_table.setChecked(True)
+        self.chk_vv_vertex_table.setObjectName("chk_primary")
+        self.chk_vv_vertex_table.setToolTip("Trích xuất các đỉnh lô vi phạm sang lớp Dinh_ViPham (EPSG:9218), đánh số 1..N, chèn Bảng tọa độ STT|X|Y vào Layout và xuất file Bang_ToaDo_Dinh.")
+
+        lbl_vtx_tol = QLabel("Lọc đỉnh trùng/sát nhau (m):")
+        lbl_vtx_tol.setStyleSheet("color: #37474f; font-weight: 600;")
+        self.spn_vv_vertex_tol = QDoubleSpinBox()
+        self.spn_vv_vertex_tol.setRange(0.0, 50.0)
+        self.spn_vv_vertex_tol.setSingleStep(0.5)
+        self.spn_vv_vertex_tol.setDecimals(1)
+        self.spn_vv_vertex_tol.setValue(2.0)
+        self.spn_vv_vertex_tol.setFixedWidth(72)
+        self.spn_vv_vertex_tol.setToolTip("Bỏ qua các đỉnh cách đỉnh liền trước nhỏ hơn ngưỡng mét này để tránh rác đỉnh.")
+
+        h_vtx.addWidget(self.chk_vv_vertex_table)
+        h_vtx.addStretch()
+        h_vtx.addWidget(lbl_vtx_tol)
+        h_vtx.addWidget(self.spn_vv_vertex_tol)
+        l_sym.addLayout(h_vtx)
+
         # Hàng nhập ghi chú thêm
         h_note = QHBoxLayout()
         h_note.setSpacing(10)
@@ -2976,12 +3000,12 @@ class ThaiMapperDialog(QDialog):
 
           <!-- MỤC 3: TAB 3 -->
           <div style="background-color: #f1f8e9; border: 1px solid #c8e6c9; border-left: 5px solid #2e7d32; padding: 10px 14px; border-radius: 6px; margin-bottom: 10px;">
-            <b style="color: #1b5e20; font-size: 10pt;">3. TAB 3: BIÊN TẬP BẢN ĐỒ CẤP XÃ VÀ TRÍCH LỤC ĐA VÙNG</b>
+            <b style="color: #1b5e20; font-size: 10pt;">3. TAB 3: BIÊN TẬP BẢN ĐỒ VÀ TRÍCH LỤC ĐA VÙNG</b>
             <ul style="margin: 5px 0 0 0; padding-left: 18px;">
               <li><b>Tự động đề xuất Tỷ lệ in theo quy mô xã:</b> Khi chọn lớp rừng nguồn, hệ thống tự đo kích thước thực tế để gợi ý tỷ lệ chuẩn (<code>1:5,000</code>, <code>1:10,000</code>, <code>1:15,000</code>, <code>1:20,000</code>, <code>1:25,000</code>...).</li>
               <li style="margin-top: 4px;"><b>Sắp xếp lớp chuẩn 11565 và Ẩn lớp dư (gom nhóm):</b> Xếp 5 mức chuẩn từ trên xuống dưới, <b>bảo toàn 100% mọi lớp Hiện trạng rừng</b> (<code>_runght*</code>, <code>hientrang</code>, hoặc có trường <code>ldlr</code>), gom lớp phụ vào nhóm ẩn cuối danh sách, tuyệt đối không xóa lớp.</li>
               <li style="margin-top: 4px;"><b>Tô màu 100% LDLR chuẩn TT16 &amp; TCVN 11565:</b> Đầy đủ 55 mã Thông tư 16 (gồm Rừng nguyên sinh <code>NS</code>, <code>NSD</code>, <code>NSN</code>) và 133 mã chi tiết; <code>DTTS/DT2</code> nền Trắng <code>RGB(255,255,255)</code> + hoa văn tam giác xanh <code>RGB(0,96,0)</code>; <code>HG</code> hồng tím phấn; <code>TN</code> xanh lam phấn; <code>TG</code> cam phấn nhẹ.</li>
-              <li style="margin-top: 4px;"><b>Biên tập Bản đồ Cấp Xã (1-Click) &amp; Print Layout chuẩn:</b>
+              <li style="margin-top: 4px;"><b>Biên tập Bản đồ (1-Click) &amp; Print Layout chuẩn:</b>
                 <br/>- Hợp nhất ranh giới xã (<code>_bo</code>, <code>_rghcl</code>, <code>_rg</code>, <code>_cnl</code>) và lớp rừng, nới lề thoáng (22%–46%) để bản đồ luôn nằm lọt thỏm bên trong, chừa đủ 3 góc trống đặt Chú dẫn, Khung ký tên và Mũi tên Bắc.
                 <br/>- Khung 5 dòng kẻ đồng tâm được gom thành <b>1 mục duy nhất</b> (<code>Khung_5_Duong_Ke</code>), số tọa độ 2 cạnh trái/phải xoay dọc gọn đẹp không đè khung, tiêu đề 2 cấp Tỉnh – Xã theo Thông tư 16/2025.
               </li>
@@ -3615,7 +3639,7 @@ class ThaiMapperDialog(QDialog):
             QMessageBox.warning(self, "Chưa chọn công đoạn", "Vui lòng tích chọn ít nhất 1 công đoạn biên tập cần thực hiện!")
             return
 
-        self.lbl_status.setText("⏳ Đang thực hiện các công đoạn biên tập bản đồ cấp xã đã chọn...")
+        self.lbl_status.setText("⏳ Đang thực hiện các công đoạn biên tập bản đồ đã chọn...")
         QApplication.processEvents()
 
         # Lấy tỷ lệ và thông tin hành chính đã chọn
@@ -3678,7 +3702,7 @@ class ThaiMapperDialog(QDialog):
             mode_desc = f"vùng đang chọn ({sel_count} đối tượng)" if selected_only else "toàn xã"
             completed_steps.append(f"Đã mở Print Layout chuẩn TCVN 11565 ({mode_desc})")
 
-        self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Biên tập bản đồ cấp xã hoàn tất!")
+        self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Biên tập bản đồ hoàn tất!")
         steps_msg = "\n".join([f"- {s}" for s in completed_steps])
         QMessageBox.information(
             self, "Thành công",
@@ -3954,6 +3978,12 @@ class ThaiMapperDialog(QDialog):
             scale_val = "Auto"
 
         target_layer = self._get_layer_by_combo(self.cmb_vv_layer)
+        try:
+            if target_layer and not target_layer.isValid():
+                target_layer = None
+        except RuntimeError as err:
+            QgsMessageLog.logMessage(f"Bo qua layer cu da bi xoa: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            target_layer = None
         if not target_layer and self.iface:
             target_layer = self.iface.activeLayer()
 
@@ -3972,6 +4002,8 @@ class ThaiMapperDialog(QDialog):
         show_parcel_label = self.chk_vv_label_info.isChecked()
         show_north_arrow = self.chk_vv_show_north.isChecked()
         show_mini_legend = self.chk_vv_show_mini_legend.isChecked()
+        enable_vertices = self.chk_vv_vertex_table.isChecked()
+        vertex_min_dist = self.spn_vv_vertex_tol.value()
         custom_notes = self.txt_vv_custom_notes.text().strip()
 
         self.lbl_status.setText("⏳ Đang trích xuất vùng vi phạm và tạo Print Layout...")
@@ -3992,6 +4024,8 @@ class ThaiMapperDialog(QDialog):
             show_north_arrow=show_north_arrow,
             show_mini_legend=show_mini_legend,
             custom_notes=custom_notes,
+            enable_vertices=enable_vertices,
+            vertex_min_dist=vertex_min_dist,
             iface=self.iface
         )
 
@@ -4000,6 +4034,7 @@ class ThaiMapperDialog(QDialog):
             QMessageBox.warning(self, "Chưa chọn vùng vi phạm", msg)
             return
 
+        self._refresh_all_layer_combos()
         grid_desc = "Lưới liền mạch (Solid)" if grid_mode == "Solid" else ("Dấu chữ thập (Cross)" if grid_mode == "Cross" else grid_mode)
         self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Đã trích lục sơ đồ vị trí vi phạm thành công!")
         QMessageBox.information(
@@ -4019,6 +4054,12 @@ class ThaiMapperDialog(QDialog):
         title = self.txt_vv_title.text().strip() or "SƠ ĐỒ HIỆN TRƯỜNG VỤ VIỆC PHÁ RỪNG TRÁI PHÁP LUẬT"
         location = self.txt_vv_location.text().strip()
         target_layer = self._get_layer_by_combo(self.cmb_vv_layer)
+        try:
+            if target_layer and not target_layer.isValid():
+                target_layer = None
+        except RuntimeError as err:
+            QgsMessageLog.logMessage(f"Bo qua layer cu da bi xoa: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            target_layer = None
         if not target_layer and self.iface:
             target_layer = self.iface.activeLayer()
 
