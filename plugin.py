@@ -5,10 +5,30 @@ Quản lý vòng đời plugin: nạp thanh công cụ, menu, và khởi chạy 
 """
 
 import os
-from qgis.core import QgsMessageLog, Qgis
-from qgis.PyQt.QtWidgets import QMessageBox
-from qgis.PyQt.QtGui import QAction, QIcon
+from qgis.core import QgsMessageLog, Qgis, QgsNetworkAccessManager
+from qgis.PyQt.QtCore import QTimer, QUrl
+from qgis.PyQt.QtWidgets import QMessageBox, QPushButton
+from qgis.PyQt.QtGui import QAction, QIcon, QDesktopServices
+from qgis.PyQt.QtNetwork import QNetworkRequest, QNetworkReply
 from .core.styler import import_thai_mapper_style_to_qgis
+
+
+def _parse_version_from_text(text):
+    """Trích xuất giá trị version từ nội dung metadata.txt."""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("version="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
+def _version_tuple(ver_str):
+    """Chuyển chuỗi phiên bản (vd '3.2.4') sang tuple số để so sánh."""
+    parts = []
+    for tok in str(ver_str).strip().split("."):
+        digits = "".join(ch for ch in tok if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
 
 
 class ThaiMapper:
@@ -24,6 +44,12 @@ class ThaiMapper:
         self.action_import_style = None
         self.dialog = None
         self.toolbar = None
+        self._update_reply = None
+        self._update_urls = [
+            "https://raw.githubusercontent.com/quanlydongvat/thai_mapper/main/thai_mapper/metadata.txt",
+            "https://raw.githubusercontent.com/quanlydongvat/thai_mapper/main/metadata.txt",
+        ]
+        self._update_url_idx = 0
 
     def initGui(self):
         """Khởi tạo giao diện: Action trên thanh công cụ và Menu Plugins."""
@@ -71,8 +97,18 @@ class ThaiMapper:
         except Exception as err:
             QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
 
+        # 5. Tự động kiểm tra bản cập nhật mới sau khi QGIS khởi động xong (bất đồng bộ)
+        QTimer.singleShot(4000, self._check_for_updates_async)
+
     def unload(self):
         """Dọn dẹp và gỡ bỏ Action khỏi thanh công cụ và Menu khi tắt plugin."""
+        if self._update_reply is not None:
+            try:
+                self._update_reply.abort()
+                self._update_reply.deleteLater()
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            self._update_reply = None
         if self.action:
             self.iface.removePluginMenu("&Thai Mapper", self.action)
             self.iface.removeToolBarIcon(self.action)
@@ -121,3 +157,87 @@ class ThaiMapper:
                 "Thai Mapper - Lỗi nạp Style",
                 msg
             )
+
+    def _get_local_version(self):
+        """Đọc phiên bản hiện tại từ metadata.txt cục bộ."""
+        meta_path = os.path.join(self.plugin_dir, "metadata.txt")
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                return _parse_version_from_text(f.read())
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Khong doc duoc metadata.txt: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            return ""
+
+    def _check_for_updates_async(self):
+        """Gửi yêu cầu bất đồng bộ kiểm tra phiên bản mới từ GitHub khi khởi động QGIS."""
+        if self._update_url_idx >= len(self._update_urls):
+            return
+        try:
+            url = QUrl(self._update_urls[self._update_url_idx])
+            req = QNetworkRequest(url)
+            if hasattr(QNetworkRequest, "Attribute") and hasattr(QNetworkRequest.Attribute, "RedirectPolicyAttribute"):
+                req.setAttribute(
+                    QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                    QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy,
+                )
+            self._update_reply = QgsNetworkAccessManager.instance().get(req)
+            self._update_reply.finished.connect(self._on_update_reply)
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi kiem tra cap nhat: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+
+    def _on_update_reply(self):
+        """Xử lý kết quả kiểm tra cập nhật và hiển thị thông báo trên MessageBar nếu có bản mới."""
+        reply = self._update_reply
+        self._update_reply = None
+        if reply is None:
+            return
+        try:
+            err_code = reply.error()
+            raw_bytes = bytes(reply.readAll()) if err_code == QNetworkReply.NetworkError.NoError else b""
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi doc phan hoi cap nhat: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            reply.deleteLater()
+            return
+        reply.deleteLater()
+
+        if err_code != QNetworkReply.NetworkError.NoError:
+            self._update_url_idx += 1
+            if self._update_url_idx < len(self._update_urls):
+                self._check_for_updates_async()
+            return
+
+        try:
+            remote_text = raw_bytes.decode("utf-8", errors="replace")
+            remote_ver = _parse_version_from_text(remote_text)
+            local_ver = self._get_local_version()
+            if remote_ver and local_ver and _version_tuple(remote_ver) > _version_tuple(local_ver):
+                self._show_update_notification(local_ver, remote_ver)
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi phan tich phien ban: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+
+    def _show_update_notification(self, local_ver, remote_ver):
+        """Hiển thị thông báo nổi bật trên QGIS MessageBar kèm nút mở cập nhật."""
+        try:
+            msg_bar = self.iface.messageBar()
+            widget = msg_bar.createMessage(
+                "Thai Mapper",
+                f"Đã có phiên bản mới v{remote_ver} (đang dùng v{local_ver}).",
+            )
+            btn_update = QPushButton("Cập nhật ngay", widget)
+            btn_update.clicked.connect(self._open_plugin_manager_or_releases)
+            widget.layout().addWidget(btn_update)
+            msg_bar.pushWidget(widget, Qgis.MessageLevel.Info, 15)
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi hien thi thong bao cap nhat: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+
+    def _open_plugin_manager_or_releases(self):
+        """Mở Trình quản lý Plugin của QGIS (hoặc trang Releases trên GitHub nếu không tìm thấy)."""
+        try:
+            main_win = self.iface.mainWindow() if self.iface else None
+            act = main_win.findChild(QAction, "mActionManagePlugins") if main_win else None
+            if act is not None:
+                act.trigger()
+                return
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Khong mo duoc Plugin Manager: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+        QDesktopServices.openUrl(QUrl("https://github.com/quanlydongvat/thai_mapper/releases"))

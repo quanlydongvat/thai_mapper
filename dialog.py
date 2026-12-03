@@ -54,12 +54,16 @@ from .core.topology_fixer import (
 from .core.styler import (
     apply_style_runght,
     apply_style_boundaries_and_base,
-    apply_style_boundary_and_bo_only,
+    style_hydro_topo_layers,
+    style_tkkl_layers,
+    style_bo_and_rghcl_layers,
+    style_traffic_and_cnl_layers,
     style_dhtext_layer,
     style_hctext_layer,
     optimize_layer_tree_order,
     import_thai_mapper_style_to_qgis,
-    find_project_layers
+    find_project_layers,
+    find_all_project_layers
 )
 from .core.labeler import (
     create_tieu_khu_labels,
@@ -102,7 +106,7 @@ def _apply_laptop_responsive_size(dlg, pref_w, pref_h, min_w=720, min_h=460):
         if scr:
             avail = scr.availableGeometry()
             w = min(pref_w, int(avail.width() * 0.90))
-            h = min(pref_h, int(avail.height() * 0.85))
+            h = min(pref_h, int(avail.height() * 0.90))
             dlg.setMinimumSize(min(min_w, w), min(min_h, h))
             dlg.resize(w, h)
             dlg.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h) // 2)
@@ -1726,7 +1730,7 @@ class ThaiMapperDialog(QDialog):
         if os.path.exists(_ico_p):
             self.setWindowIcon(QIcon(_ico_p))
         # Kích thước co giãn linh hoạt tối ưu cho đa số màn hình Laptop (1366x768, 1080p@125-150%)
-        _apply_laptop_responsive_size(self, 850, 600, min_w=760, min_h=480)
+        _apply_laptop_responsive_size(self, 860, 700, min_w=760, min_h=520)
 
         # Áp dụng bộ theme hiện đại toàn cục
         self.setStyleSheet(MODERN_STYLE_SHEET)
@@ -2372,11 +2376,12 @@ class ThaiMapperDialog(QDialog):
 
         layout.addWidget(grp_xa)
 
-        # KHUNG 2: Các nút công cụ biên tập độc lập
-        grp_tools = QGroupBox("2. Công cụ Biên tập và Ký hiệu Độc lập")
+        # KHUNG 2: Các nút công cụ biên tập độc lập (Chạy riêng từng nhóm lớp TCVN 11565)
+        grp_tools = QGroupBox("2. Công cụ Biên tập và Ký hiệu Độc lập (TCVN 11565)")
         l_tools = QVBoxLayout(grp_tools)
         l_tools.setSpacing(6)
 
+        # Hàng 1: Hệ thống lớp & Bộ ký hiệu TCVN 11565
         h_t0 = QHBoxLayout()
         h_t0.setSpacing(10)
         btn_organize = QPushButton("Sắp xếp lớp chuẩn 11565 và Ẩn lớp dư (gom nhóm)")
@@ -2391,50 +2396,69 @@ class ThaiMapperDialog(QDialog):
         h_t0.addWidget(btn_import_style, 1)
         l_tools.addLayout(h_t0)
 
+        # Hàng 2: Hiện trạng Rừng & Nhãn lô
         h_t1 = QHBoxLayout()
         h_t1.setSpacing(10)
-        btn_color = QPushButton("Tô màu Hiện trạng Rừng (100% LDLR)")
+        btn_color = QPushButton("Tô màu Hiện trạng Rừng (_runght - 100% LDLR)")
         btn_color.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_color.setToolTip("Chỉ tô màu và gắn nhãn phân số cho lớp Hiện trạng rừng (_runght), không ảnh hưởng các lớp nền khác.")
         btn_color.clicked.connect(self._run_color_only)
         h_t1.addWidget(btn_color, 1)
 
-        btn_base = QPushButton("Chuẩn hóa Địa hình và Sông suối")
-        btn_base.setStyleSheet(BUTTON_SECONDARY_STYLE)
-        btn_base.clicked.connect(self._run_base_only)
-        h_t1.addWidget(btn_base, 1)
-        l_tools.addLayout(h_t1)
-
-        h_t2 = QHBoxLayout()
-        h_t2.setSpacing(10)
-        btn_tk_kh = QPushButton("Tạo lớp Nhãn Tiểu khu và Khoảnh")
-        btn_tk_kh.setStyleSheet(BUTTON_SECONDARY_STYLE)
-        btn_tk_kh.setToolTip("Mở hộp thoại cấu hình tạo lớp nhãn đồ họa Tiểu khu (viền xanh) và Khoảnh (viền đen) chuẩn TCVN 11565 theo tỷ lệ bản đồ")
-        btn_tk_kh.clicked.connect(self._run_labels_only)
-        h_t2.addWidget(btn_tk_kh, 1)
-
-        btn_text_labels = QPushButton("Chuẩn hóa Nhãn Địa danh và Điểm cao (hctext / dhtext)")
-        btn_text_labels.setStyleSheet(BUTTON_SECONDARY_STYLE)
-        btn_text_labels.clicked.connect(self._run_text_labels_only)
-        h_t2.addWidget(btn_text_labels, 1)
-        l_tools.addLayout(h_t2)
-
-        # Hàng 4: 2 Nút Trọng tâm (Nhãn lô Độc lập & Đường bo ngoài Xã)
-        h_t3 = QHBoxLayout()
-        h_t3.setSpacing(10)
-
         btn_parcel_labels = QPushButton("Tạo lớp Nhãn lô TCVN 11565 (File mới / Có sẵn)")
         btn_parcel_labels.setStyleSheet(BUTTON_SECONDARY_STYLE)
-        btn_parcel_labels.setToolTip("Tạo lớp điểm nhãn lô độc lập phân số chuẩn TCVN 11565 (Lưu ra file mới .gpkg/.shp, ghi vào file có sẵn hoặc lớp tạm)")
+        btn_parcel_labels.setToolTip("Tạo lớp điểm nhãn lô độc lập phân số chuẩn TCVN 11565 (Lưu ra file mới .gpkg/.shp, ghi vào file có sẵn hoặc lớp tạm).")
         btn_parcel_labels.clicked.connect(self._open_parcel_label_dialog)
-        h_t3.addWidget(btn_parcel_labels, 1)
+        h_t1.addWidget(btn_parcel_labels, 1)
+        l_tools.addLayout(h_t1)
 
-        btn_bo_rg = QPushButton("Chuẩn hóa Đường bo và Ranh giới Xã (_bo / _rg)")
+        # Hàng 3: Ranh Tiểu khu/Khoảnh & Nhãn Tiểu khu/Khoảnh
+        h_t2 = QHBoxLayout()
+        h_t2.setSpacing(10)
+        btn_tkkl = QPushButton("Chuẩn hóa Ranh Tiểu khu / Khoảnh (_tkkl / _rgln)")
+        btn_tkkl.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_tkkl.setToolTip("Chỉ chuẩn hóa riêng lớp ranh giới Tiểu khu (xanh dương có dấu +) và Khoảnh (đen có dấu +) theo TCVN 11565, không làm nhảy lớp khác.")
+        btn_tkkl.clicked.connect(self._run_tkkl_only)
+        h_t2.addWidget(btn_tkkl, 1)
+
+        btn_tk_kh = QPushButton("Tạo lớp Nhãn Tiểu khu và Khoảnh")
+        btn_tk_kh.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_tk_kh.setToolTip("Mở hộp thoại cấu hình tạo lớp nhãn đồ họa Tiểu khu (viền xanh) và Khoảnh (viền đen) chuẩn TCVN 11565 theo tỷ lệ bản đồ.")
+        btn_tk_kh.clicked.connect(self._run_labels_only)
+        h_t2.addWidget(btn_tk_kh, 1)
+        l_tools.addLayout(h_t2)
+
+        # Hàng 4: Đường bo / Ranh giới HC & Giao thông / Ranh 3LR
+        h_t3 = QHBoxLayout()
+        h_t3.setSpacing(10)
+        btn_bo_rg = QPushButton("Chuẩn hóa Đường bo và Ranh giới Xã (_bo / _rghcl)")
         btn_bo_rg.setStyleSheet(BUTTON_SECONDARY_STYLE)
-        btn_bo_rg.setToolTip("Chuẩn hóa lớp bo ngoài xã (_bo: dải băng hồng đào liền khối mềm mại) và ranh giới hành chính (_rg / _rghcl: nét đứt chuẩn TCVN 11565)")
+        btn_bo_rg.setToolTip("Chỉ chuẩn hóa riêng lớp bo ngoài xã (_bo: dải hồng đào) và ranh giới hành chính (_rg / _rghcl: nét gạch-chấm), tuyệt đối không đụng lớp _tkkl.")
         btn_bo_rg.clicked.connect(self._run_bo_rg_only)
         h_t3.addWidget(btn_bo_rg, 1)
 
+        btn_traffic_cnl = QPushButton("Chuẩn hóa Giao thông và Ranh 3LR (_gt / _cnl)")
+        btn_traffic_cnl.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_traffic_cnl.setToolTip("Chỉ chuẩn hóa riêng lớp Giao thông (_gt / _gth: nét đỏ 0.5mm) và Ranh giới 3 loại rừng / Chủ quản lý (_cnrl / _cql / _cnl).")
+        btn_traffic_cnl.clicked.connect(self._run_traffic_cnl_only)
+        h_t3.addWidget(btn_traffic_cnl, 1)
         l_tools.addLayout(h_t3)
+
+        # Hàng 5: Địa hình / Sông suối & Nhãn Địa danh / Điểm cao
+        h_t4 = QHBoxLayout()
+        h_t4.setSpacing(10)
+        btn_base = QPushButton("Chuẩn hóa Địa hình và Sông suối (_dh1/2, _tv1/2)")
+        btn_base.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_base.setToolTip("Chỉ chuẩn hóa riêng Bình độ (_dh1, _dh2) và Sông suối / Mặt nước (_tv1, _tv2), tuyệt đối không đụng lớp _tkkl, _bo hay _rghcl.")
+        btn_base.clicked.connect(self._run_base_only)
+        h_t4.addWidget(btn_base, 1)
+
+        btn_text_labels = QPushButton("Chuẩn hóa Nhãn Địa danh và Điểm cao (hctext / dhtext)")
+        btn_text_labels.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_text_labels.setToolTip("Chỉ chuẩn hóa riêng nhãn địa danh hành chính (hctext) và điểm độ cao địa hình (dhtext).")
+        btn_text_labels.clicked.connect(self._run_text_labels_only)
+        h_t4.addWidget(btn_text_labels, 1)
+        l_tools.addLayout(h_t4)
 
         layout.addWidget(grp_tools)
 
@@ -3748,16 +3772,63 @@ class ThaiMapperDialog(QDialog):
         self.lbl_status.setText(f"<span style='color: #2e7d32; font-weight: bold;'>✓</span> Đã tô màu 100% mã LDLR & nhãn tỷ lệ 1:{scale_val:,}!")
         QMessageBox.information(self, "Thành công", f"Đã quét và tô màu 100% các mã LDLR cho lớp '{runght_lyr.name()}'\n(Cỡ chữ nhãn lô tự động tối ưu cho tỷ lệ 1:{scale_val:,})!")
 
+    def _report_independent_style_result(self, styled, label_short, ok_detail, missing_msg):
+        """Hiển thị kết quả chuẩn hóa độc lập cho từng nhóm lớp TCVN 11565."""
+        if styled:
+            self.lbl_status.setText(
+                f"<span style='color: #2e7d32; font-weight: bold;'>✓</span> Đã chuẩn hóa {len(styled)} lớp {label_short}!"
+            )
+            QMessageBox.information(
+                self,
+                "Thành công",
+                f"Đã chuẩn hóa độc lập các lớp {label_short} chuẩn TCVN 11565:\n\n"
+                + "\n".join([f"• {name}" for name in styled])
+                + f"\n\n{ok_detail}",
+            )
+        else:
+            self.lbl_status.setText(
+                f"<span style='color: #e65100; font-weight: bold;'>!</span> Không tìm thấy lớp {label_short}."
+            )
+            QMessageBox.warning(self, "Thông báo", missing_msg)
+
     def _run_base_only(self):
-        layers_map = find_project_layers(QgsProject.instance())
+        """Chỉ chuẩn hóa độc lập Địa hình (dh1/dh2) và Sông suối (tv1/tv2)."""
+        layers_map = find_all_project_layers(QgsProject.instance())
         scale_txt = self.cmb_scale.currentText().replace("1 :", "").replace(",", "").strip()
         try:
             scale_val = int(scale_txt)
-        except Exception:
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
             scale_val = 25000
-        apply_style_boundaries_and_base(layers_map, scale_val=scale_val)
-        self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Đã chuẩn hóa địa hình và sông suối!")
-        QMessageBox.information(self, "Thành công", "Đã chuẩn hóa các lớp đường ranh, bình độ dh1/dh2, sông suối tv1/tv2 và nhãn dhtext/hctext!\n\n(Nhãn độ cao đường bình độ đã được lọc thưa thớt bội số 100m, chống rối mắt theo chuẩn TCVN 11565)")
+        styled = style_hydro_topo_layers(layers_map, scale_val=scale_val)
+        self._report_independent_style_result(
+            styled,
+            "địa hình & sông suối",
+            "(Bình độ _dh1/_dh2 đã lọc thưa nhãn bội số 100m chống rối; thủy văn _tv1/_tv2 xanh dương chuẩn TCVN 11565. Không đụng tới lớp _tkkl / _bo / _rg.)",
+            "Không tìm thấy lớp bình độ (_dh1, _dh2) hoặc sông suối (_tv1, _tv2) trong dự án QGIS.",
+        )
+
+    def _run_tkkl_only(self):
+        """Chỉ chuẩn hóa độc lập lớp Ranh giới Tiểu khu & Khoảnh (_tkkl / _rgln)."""
+        layers_map = find_all_project_layers(QgsProject.instance())
+        styled = style_tkkl_layers(layers_map)
+        self._report_independent_style_result(
+            styled,
+            "ranh giới tiểu khu / khoảnh",
+            "(Ranh tiểu khu nét đứt xanh dương có dấu +, ranh khoảnh nét đứt đen có dấu + chuẩn TCVN 11565.)",
+            "Không tìm thấy lớp ranh giới tiểu khu / khoảnh (_tkkl, _rgln, _rgtk, _rgk) trong dự án QGIS.",
+        )
+
+    def _run_traffic_cnl_only(self):
+        """Chỉ chuẩn hóa độc lập lớp Giao thông (_gt / _gth) và Ranh giới 3 loại rừng / Chủ quản lý (_cnrl / _cql / _cnl)."""
+        layers_map = find_all_project_layers(QgsProject.instance())
+        styled = style_traffic_and_cnl_layers(layers_map)
+        self._report_independent_style_result(
+            styled,
+            "giao thông & ranh giới 3 loại rừng",
+            "(Giao thông nét đỏ 0.50mm, ranh giới 3 loại rừng / chủ quản lý nét xanh lá 0.35mm chuẩn TCVN 11565.)",
+            "Không tìm thấy lớp giao thông (_gt, _gth) hoặc ranh giới 3 loại rừng (_cnrl, _cql, _cnl) trong dự án QGIS.",
+        )
 
     def _run_labels_only(self):
         """Mở hộp thoại cấu hình Tạo lớp Nhãn Tiểu khu và Khoảnh chuẩn TCVN 11565."""
@@ -3819,25 +3890,15 @@ class ThaiMapperDialog(QDialog):
             QMessageBox.critical(self, "Lỗi", msg)
 
     def _run_bo_rg_only(self):
-        """Chuẩn hóa riêng lớp Đường bo ngoài và Ranh giới hành chính (_bo, _rg, _rghcl, _tkkl)."""
-        layers_map = find_project_layers(QgsProject.instance())
-        styled = apply_style_boundary_and_bo_only(layers_map)
-        if styled:
-            self.lbl_status.setText(f"<span style='color: #2e7d32; font-weight: bold;'>✓</span> Đã chuẩn hóa {len(styled)} lớp đường bo & ranh giới!")
-            QMessageBox.information(
-                self,
-                "Thành công",
-                f"Đã chuẩn hóa thành công các lớp đường bo ngoài và ranh giới chuẩn TCVN 11565:\n\n" +
-                "\n".join([f"• {name}" for name in styled]) +
-                "\n\n(Lớp bo dạng dải băng hồng đào liền khối mềm mại, ranh giới hành chính nét đứt chuẩn TCVN)"
-            )
-        else:
-            self.lbl_status.setText("<span style='color: #e65100; font-weight: bold;'>!</span> Không tìm thấy lớp đường bo (_bo) hoặc ranh giới (_rg/_rghcl).")
-            QMessageBox.warning(
-                self,
-                "Thông báo",
-                "Không tìm thấy lớp đường bo ngoài (_bo) hoặc ranh giới hành chính (_rg, _rghcl, _tkkl) trong dự án QGIS.\n\nVui lòng kiểm tra lại tên lớp trên bảng điều khiển Layers."
-            )
+        """Chỉ chuẩn hóa độc lập lớp Đường bo ngoài (_bo) và Ranh giới hành chính (_rg / _rghcl)."""
+        layers_map = find_all_project_layers(QgsProject.instance())
+        styled = style_bo_and_rghcl_layers(layers_map)
+        self._report_independent_style_result(
+            styled,
+            "đường bo & ranh giới hành chính",
+            "(Lớp _bo dạng dải băng hồng đào liền khối mềm mại, ranh giới hành chính _rg/_rghcl nét gạch-chấm chuẩn TCVN 11565. Không đụng tới lớp _tkkl.)",
+            "Không tìm thấy lớp đường bo ngoài (_bo) hoặc ranh giới hành chính (_rg, _rghcl) trong dự án QGIS.\n\nVui lòng kiểm tra lại tên lớp trên bảng điều khiển Layers.",
+        )
 
     def _on_title_template_changed(self, idx):
         """Tự động điền mẫu tiêu đề nhanh khi người dùng chọn từ combobox."""
