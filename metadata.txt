@@ -1,16 +1,24 @@
 [general]
 name=Thai Mapper
 qgisMinimumVersion=3.30
-description=Forestry status map editing & standardization tool for QGIS (Vietnam TT 16/2025 & TCVN 11565:2016).
-version=3.3.0
+supportsQt6=True
+description=Forestry status map editing & topology toolkit for QGIS (Vietnam TT 16/2025, TT 63/2026 & TCVN 11565:2016).
+version=3.4.0
 author=Y Thái Niê
 email=ythainie.mt09@gmail.com
-about=Forestry GIS toolkit for Vietnam (TT 16/2025/TT-BNNMT & TCVN 11565:2016). Cong cu bien tap ban do hien trang rung & theo doi dien bien rung tren QGIS: Chuan hoa GPKG & Font Unicode, Sua loi Topology, Bien tap ban do xa khung chuan, Trich luc vi pham va Thong ke thuc dia.
+about=Forestry GIS toolkit for Vietnam (TT 16/2025/TT-BNNMT, TT 63/2026/TT-BNNMT & TCVN 11565:2016). Cong cu bien tap ban do hien trang rung & theo doi dien bien rung tren QGIS: Chuan hoa GPKG & Font Unicode, Sua loi Topology 11 nhom (quet hang loat, Ctrl+Z, Excel), Bien tap ban do xa khung chuan, Trich luc vi pham va Thong ke thuc dia.
 homepage=https://github.com/quanlydongvat/thai_mapper
 tracker=https://github.com/quanlydongvat/thai_mapper/issues
 repository=https://github.com/quanlydongvat/thai_mapper
 icon=icon.png
-tags=forestry,thai mapper,vietnam,national-standard,tt16,tcvn11565,topology,singlepart,renumber,print-layout,kmz
+tags=forestry,thai mapper,vietnam,national-standard,tt16,tt63,tcvn11565,topology,singlepart,renumber,print-layout,kmz
 category=Vector
 experimental=False
 deprecated=False
+changelog=
+ 3.4.0
+ - Tab 2 Topology Suite Upgrade: 11 error groups (invalid geometry, multi-strategy overlaps & heavy-overlap merge, gaps without 300-feature limit + width threshold, missing T-junction vertices, redundant/collinear vertices preserving shared nodes, small polygons, slivers, duplicates with blank-field fill, multipart, interior holes, TT16/TT63 attribute validation).
+ - Split Tab 2 into 3 sub-tabs: Auto Scan & Fix, Manual Fix (Ctrl+Z undoable), and Batch Scan & Excel/CSV Export.
+ - Highlight/filter errors by type, categorized error marker layer, deep-clean multi-pass pipeline, and full Qt5/Qt6 & Bandit compliance.
+ 3.3.0
+ - Added TT 63/2026/TT-BNNMT tab, full TCVN 11565 print layout (A0-A4 auto sizing, inset map, legend), and fixed multi-geometry MapInfo contour sublayers (_dh2).
