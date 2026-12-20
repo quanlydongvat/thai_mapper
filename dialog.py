@@ -19,7 +19,8 @@ from qgis.PyQt.QtWidgets import (
     QTabWidget, QTabBar, QWidget, QGroupBox, QSpinBox, QDoubleSpinBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QRadioButton,
     QButtonGroup, QFileDialog, QScrollArea, QFrame, QTextBrowser,
-    QApplication, QSizePolicy, QListView
+    QApplication, QSizePolicy, QListView, QListWidget, QListWidgetItem,
+    QAbstractItemView
 )
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QFont, QColor, QIcon
@@ -32,8 +33,12 @@ from qgis.core import (
     QgsField,
     QgsWkbTypes,
     QgsMarkerSymbol,
-    QgsSimpleMarkerSymbolLayer
-, QgsMessageLog, Qgis)
+    QgsSimpleMarkerSymbolLayer,
+    QgsCategorizedSymbolRenderer,
+    QgsRendererCategory,
+    QgsMessageLog,
+    Qgis
+)
 
 # Import các module từ core
 from .core.converter import (
@@ -43,9 +48,13 @@ from .core.converter import (
     clean_layer_attributes
 )
 from .core.vn2000_meridians import VN2000_PROVINCES, get_province_crs, get_province_info
-from .core.topology_checker import TopologyChecker
+from .core.topology_checker import TopologyChecker, ERROR_TYPE_META, batch_check_layers
 from .core.topology_fixer import (
     TopologyFixer,
+    fix_single_error_in_place,
+    merge_selected_features_in_place,
+    delete_holes_selected_in_place,
+    export_topology_report,
     split_multipart_to_singleparts,
     auto_renumber_parcels,
     delete_holes_from_layer,
@@ -86,8 +95,20 @@ from .core.layout_builder import (
     add_region_from_current_selection,
     create_single_region_print_layout
 )
-from .core.exporter import export_area_statistics, export_layer_to_kml_kmz, get_layer_forest_owners
+from .core.exporter import (
+    export_area_statistics,
+    export_layer_to_kml_kmz,
+    get_layer_filterable_fields,
+    get_field_unique_values,
+)
 from .core.layer_organizer import organize_project_layers
+from .core.tt63_mapper import (
+    TT63_15_CATALOG,
+    convert_layer_to_tt63,
+    apply_style_runght_tt63,
+    suggest_tt63_scale_by_area,
+    export_tt63_statistics,
+)
 from .gui_theme import (
     MODERN_STYLE_SHEET,
     BUTTON_PRIMARY_STYLE,
@@ -115,6 +136,87 @@ def _apply_laptop_responsive_size(dlg, pref_w, pref_h, min_w=720, min_h=460):
         QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
     dlg.setMinimumSize(min_w, min_h)
     dlg.resize(pref_w, pref_h)
+
+
+class MultiValueFilterDialog(QDialog):
+    """Hộp thoại tích chọn nhanh 1 hoặc nhiều giá trị để lọc xuất dữ liệu (Chủ rừng, Tiểu khu, Khoảnh, LDLR...)."""
+
+    def __init__(self, parent, field_label, val_counts, preselected=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Chọn giá trị lọc - {field_label}")
+        self.resize(480, 460)
+        self._selected_values = []
+        pre_set = set(preselected or [])
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
+
+        lbl_info = QLabel(f"<b>Tích chọn một hoặc nhiều giá trị của trường <span style='color:#1b5e20;'>{field_label}</span>:</b>")
+        lay.addWidget(lbl_info)
+
+        self.txt_search = QLineEdit()
+        self.txt_search.setPlaceholderText("🔍 Gõ từ khóa để tìm nhanh (chủ rừng, tiểu khu, mã trạng thái...)")
+        self.txt_search.textChanged.connect(self._filter_items)
+        lay.addWidget(self.txt_search)
+
+        h_quick = QHBoxLayout()
+        btn_all = QPushButton("Chọn tất cả (đang hiện)")
+        btn_all.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_all.clicked.connect(lambda: self._set_visible_checked(True))
+        btn_none = QPushButton("Bỏ chọn tất cả")
+        btn_none.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_none.clicked.connect(lambda: self._set_visible_checked(False))
+        h_quick.addWidget(btn_all)
+        h_quick.addWidget(btn_none)
+        lay.addLayout(h_quick)
+
+        self.list_widget = QListWidget()
+        for val_str, cnt in val_counts:
+            item = QListWidgetItem(f"{val_str}   ({cnt} đối tượng)")
+            item.setData(Qt.ItemDataRole.UserRole, val_str)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            is_chk = (val_str in pre_set) if pre_set else False
+            item.setCheckState(Qt.CheckState.Checked if is_chk else Qt.CheckState.Unchecked)
+            self.list_widget.addItem(item)
+        lay.addWidget(self.list_widget, 1)
+
+        h_bot = QHBoxLayout()
+        h_bot.addStretch()
+        btn_cancel = QPushButton("Hủy")
+        btn_cancel.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_cancel.clicked.connect(self.reject)
+        btn_ok = QPushButton("Áp dụng bộ lọc")
+        btn_ok.setStyleSheet(BUTTON_PRIMARY_STYLE)
+        btn_ok.clicked.connect(self._on_accept)
+        h_bot.addWidget(btn_cancel)
+        h_bot.addWidget(btn_ok)
+        lay.addLayout(h_bot)
+
+    def _filter_items(self, text):
+        kw = text.strip().lower()
+        for idx in range(self.list_widget.count()):
+            it = self.list_widget.item(idx)
+            it.setHidden(bool(kw and kw not in it.text().lower()))
+
+    def _set_visible_checked(self, checked):
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        for idx in range(self.list_widget.count()):
+            it = self.list_widget.item(idx)
+            if not it.isHidden():
+                it.setCheckState(state)
+
+    def _on_accept(self):
+        chosen = []
+        for idx in range(self.list_widget.count()):
+            it = self.list_widget.item(idx)
+            if it.checkState() == Qt.CheckState.Checked:
+                chosen.append(it.data(Qt.ItemDataRole.UserRole))
+        self._selected_values = chosen
+        self.accept()
+
+    def selected_values(self):
+        return self._selected_values
 
 
 class ParcelLabelConfigDialog(QDialog):
@@ -1724,6 +1826,8 @@ class ThaiMapperDialog(QDialog):
         self.iface = iface
         self.checker = None
         self.current_errors = []
+        self.batch_results = []
+        self._selected_error_id = None
 
         self.setWindowTitle("Thai Mapper Plugin")
         _ico_p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png")
@@ -1765,28 +1869,30 @@ class ThaiMapperDialog(QDialog):
         self.header_banner = ForestHeaderBanner(self)
         main_layout.addWidget(self.header_banner)
 
-        # 2. Tab Widget chính (6 Tab tự động dãn đều 100% chiều ngang, bo cong mềm mại)
+        # 2. Tab Widget chính (7 Tab tự động dãn đều 100% chiều ngang, bo cong mềm mại)
         class _ExpandingTabBar(QTabBar):
             def tabSizeHint(self, index):
                 sz = super().tabSizeHint(index)
                 cnt = max(1, self.count())
                 parent_w = self.parentWidget().width() if self.parentWidget() else self.width()
                 if parent_w > 200:
-                    sz.setWidth(max(100, (parent_w - 6) // cnt))
+                    sz.setWidth(max(86, (parent_w - 6) // cnt))
                 return sz
 
         self.tabs = QTabWidget()
         self.tabs.setTabBar(_ExpandingTabBar(self.tabs))
         self.tabs.setUsesScrollButtons(False)
         self.tabs.tabBar().setExpanding(True)
-        tab_font = QFont("Segoe UI", 9)
+        tab_font = QFont("Segoe UI", 8)
+        tab_font.setPointSizeF(8.5)
         tab_font.setBold(True)
         self.tabs.tabBar().setFont(tab_font)
 
-        # Khởi tạo 6 Tab Widgets
+        # Khởi tạo 7 Tab Widgets (bổ sung Tab Biên tập TT 63/2026 song song với TT 16/2025)
         self.tab1_converter = QWidget()
         self.tab2_topology = QWidget()
         self.tab3_layout = QWidget()
+        self.tab_tt63 = QWidget()
         self.tab4_trichluc = QWidget()
         self.tab5_export = QWidget()
         self.tab6_help = QWidget()
@@ -1794,6 +1900,7 @@ class ThaiMapperDialog(QDialog):
         self._build_tab1_converter()
         self._build_tab2_topology()
         self._build_tab3_layout()
+        self._build_tab_tt63()
         self._build_tab4_trichluc()
         self._build_tab5_export()
         self._build_tab6_help()
@@ -1802,10 +1909,11 @@ class ThaiMapperDialog(QDialog):
         self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
         self.tabs.addTab(self._wrap_in_scroll(self.tab1_converter), "1. Chuẩn hóa\ndữ liệu")
         self.tabs.addTab(self._wrap_in_scroll(self.tab2_topology), "2. Sửa lỗi\nTopology")
-        self.tabs.addTab(self._wrap_in_scroll(self.tab3_layout), "3. Biên tập\nBản đồ")
-        self.tabs.addTab(self._wrap_in_scroll(self.tab4_trichluc), "4. Trích lục\nVi phạm")
-        self.tabs.addTab(self._wrap_in_scroll(self.tab5_export), "5. Thống kê\nThực địa")
-        self.tabs.addTab(self.tab6_help, "6. Hướng dẫn\nsử dụng")
+        self.tabs.addTab(self._wrap_in_scroll(self.tab3_layout), "3. Biên tập\nTT 16/2025")
+        self.tabs.addTab(self._wrap_in_scroll(self.tab_tt63), "4. Biên tập\nTT 63/2026")
+        self.tabs.addTab(self._wrap_in_scroll(self.tab4_trichluc), "5. Trích lục\nVi phạm")
+        self.tabs.addTab(self._wrap_in_scroll(self.tab5_export), "6. Thống kê\nThực địa")
+        self.tabs.addTab(self.tab6_help, "7. Hướng dẫn\nsử dụng")
 
         main_layout.addWidget(self.tabs, 1)
 
@@ -2022,18 +2130,19 @@ class ThaiMapperDialog(QDialog):
 
     def _build_tab2_topology(self):
         layout = QVBoxLayout(self.tab2_topology)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(6)
 
-        # 1. Chọn lớp kiểm tra
+        # Thanh chọn lớp Polygon chung ở trên cùng Tab 2
         h_top = QHBoxLayout()
-        h_top.setSpacing(10)
+        h_top.setSpacing(8)
         lbl_poly = QLabel("Lớp Polygon kiểm tra:")
-        lbl_poly.setStyleSheet("font-weight: 700; color: #263238;")
+        lbl_poly.setStyleSheet("font-weight: 700; color: #1b5e20;")
         h_top.addWidget(lbl_poly)
 
         self.cmb_topo_layer = QComboBox()
         self.cmb_topo_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.cmb_topo_layer.currentIndexChanged.connect(self._on_topo_layer_changed)
         h_top.addWidget(self.cmb_topo_layer, 1)
 
         btn_refresh = QPushButton("Làm mới")
@@ -2042,135 +2151,418 @@ class ThaiMapperDialog(QDialog):
         h_top.addWidget(btn_refresh)
         layout.addLayout(h_top)
 
-        # 2. Hàng nút hành động chính (Kiểm tra, Sửa tự động, Đánh dấu)
-        h_btns = QHBoxLayout()
-        h_btns.setSpacing(10)
+        # Sub-tab 3 khu vực: style thẻ phẳng viền xanh gọn đẹp, tách biệt hoàn toàn với 7 tab chính
+        self.tab2_subtabs = QTabWidget()
+        self.tab2_subtabs.setObjectName("tab2_subtabs")
+        sub_bar = self.tab2_subtabs.tabBar()
+        sub_font = QFont("Segoe UI", 9)
+        sub_font.setBold(True)
+        sub_bar.setFont(sub_font)
+        sub_bar.setExpanding(False)
+        sub_bar.setElideMode(Qt.TextElideMode.ElideNone)
+        sub_bar.setUsesScrollButtons(False)
+        self.tab2_subtabs.setStyleSheet(
+            """
+            QTabWidget#tab2_subtabs::pane {
+                background-color: #ffffff;
+                border: 1px solid #d7e6d8;
+                border-radius: 6px;
+                top: -1px;
+            }
+            """
+        )
+        sub_bar.setStyleSheet(
+            """
+            QTabBar::tab {
+                background: #f4f7f5;
+                color: #37474f;
+                border: 1px solid #d7e6d8;
+                border-bottom: none;
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                border-bottom-left-radius: 0px;
+                border-bottom-right-radius: 0px;
+                min-height: 24px;
+                max-height: 30px;
+                min-width: 155px;
+                padding: 4px 18px;
+                margin: 0px 4px 0px 0px;
+                font-family: "Segoe UI", Arial, sans-serif;
+                font-size: 9pt;
+                font-weight: 700;
+            }
+            QTabBar::tab:selected {
+                background: #ffffff;
+                color: #1b5e20;
+                border: 1px solid #a5d6a7;
+                border-top: 2.5px solid #2e7d32;
+                border-bottom: 1px solid #ffffff;
+            }
+            QTabBar::tab:hover:!selected {
+                background: #e8f5e9;
+                color: #1b5e20;
+                border: 1px solid #a5d6a7;
+                border-bottom: none;
+            }
+            """
+        )
 
-        self.btn_check_topo = QPushButton("Kiểm tra Lỗi Topology")
-        self.btn_check_topo.setStyleSheet(BUTTON_ACCENT_STYLE)
+        # Cờ hủy tác vụ & thanh tiến trình dùng chung cho Quét / Sửa / Quét hàng loạt
+        self._topo_cancel_requested = False
+
+        # ======================================================================
+        # SUB-TAB 1: QUÉT & SỬA TỰ ĐỘNG
+        # ======================================================================
+        w_auto = QWidget()
+        l_auto = QVBoxLayout(w_auto)
+        l_auto.setContentsMargins(8, 6, 8, 6)
+        l_auto.setSpacing(5)
+
+        # Hàng nút hành động chính
+        h_btns = QHBoxLayout()
+        h_btns.setSpacing(8)
+
+        _btn_pad = " QPushButton { padding: 6px 10px; }"
+        self.btn_check_topo = QPushButton("Quét lỗi Topology (11 nhóm)")
+        self.btn_check_topo.setStyleSheet(BUTTON_PRIMARY_STYLE + _btn_pad)
         self.btn_check_topo.clicked.connect(self._run_check_topology)
         h_btns.addWidget(self.btn_check_topo, 1)
 
         self.btn_fix_topo = QPushButton("Sửa tự động các lỗi đã chọn")
-        self.btn_fix_topo.setStyleSheet(BUTTON_WARNING_STYLE)
+        self.btn_fix_topo.setStyleSheet(BUTTON_ACCENT_STYLE + _btn_pad)
         self.btn_fix_topo.clicked.connect(self._run_fix_topology)
         h_btns.addWidget(self.btn_fix_topo, 1)
 
         self.btn_mark_errors = QPushButton("Đánh dấu lỗi lên bản đồ")
-        self.btn_mark_errors.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        self.btn_mark_errors.setStyleSheet(BUTTON_SECONDARY_STYLE + _btn_pad)
         self.btn_mark_errors.clicked.connect(self._mark_errors_on_map)
         h_btns.addWidget(self.btn_mark_errors, 1)
-        layout.addLayout(h_btns)
+        l_auto.addLayout(h_btns)
 
-        # 3. Bảng Tóm tắt lỗi
-        self.tbl_summary = QTableWidget(0, 4)
-        self.tbl_summary.setHorizontalHeaderLabels(["Loại lỗi", "Số lượng", "Mức độ", "Sửa"])
+        # Thanh tiến trình + nút Hủy (ẩn mặc định, hiện khi đang quét/sửa chống Not Responding)
+        self.w_topo_progress = QWidget()
+        h_prg = QHBoxLayout(self.w_topo_progress)
+        h_prg.setContentsMargins(0, 0, 0, 0)
+        h_prg.setSpacing(6)
+        self.prg_topo = QProgressBar()
+        self.prg_topo.setRange(0, 100)
+        self.prg_topo.setValue(0)
+        self.prg_topo.setFixedHeight(18)
+        self.prg_topo.setFormat("%p% - Đang xử lý...")
+        self.prg_topo.setStyleSheet(
+            "QProgressBar { border: 1px solid #c8e6c9; border-radius: 4px; text-align: center; "
+            "background: #f1f8e9; color: #1b5e20; font-size: 8pt; font-weight: 600; }"
+            "QProgressBar::chunk { background-color: #2e7d32; border-radius: 3px; }"
+        )
+        h_prg.addWidget(self.prg_topo, 1)
+
+        self.btn_cancel_topo = QPushButton("Hủy")
+        self.btn_cancel_topo.setFixedWidth(56)
+        self.btn_cancel_topo.setFixedHeight(20)
+        self.btn_cancel_topo.setStyleSheet(
+            "QPushButton { background: #ffebee; color: #c62828; border: 1px solid #ef9a9a; "
+            "border-radius: 4px; font-weight: 700; font-size: 8pt; padding: 0px 6px; }"
+            "QPushButton:hover { background: #ffcdd2; }"
+        )
+        self.btn_cancel_topo.clicked.connect(self._cancel_topo_task)
+        h_prg.addWidget(self.btn_cancel_topo)
+        self.w_topo_progress.setVisible(False)
+        l_auto.addWidget(self.w_topo_progress)
+
+        # Bảng Tóm tắt lỗi (5 cột: Loại lỗi | Số lỗi | Cách sửa | Tô sáng | Sửa)
+        self.tbl_summary = QTableWidget(0, 5)
+        self.tbl_summary.setHorizontalHeaderLabels(["Loại lỗi", "Số lỗi", "Cách sửa", "Tô sáng", "Sửa"])
         self.tbl_summary.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tbl_summary.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_summary.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_summary.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_summary.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_summary.verticalHeader().setVisible(False)
-        self.tbl_summary.setMinimumHeight(110)
-        self.tbl_summary.setMaximumHeight(150)
-        layout.addWidget(self.tbl_summary)
+        self.tbl_summary.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tbl_summary.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tbl_summary.setMinimumHeight(92)
+        self.tbl_summary.setMaximumHeight(132)
+        l_auto.addWidget(self.tbl_summary)
 
-        # 4. Bảng Chi tiết lỗi
-        self.tbl_details = QTableWidget(0, 6)
-        self.tbl_details.setHorizontalHeaderLabels(["#", "Loại lỗi", "FID", "Chi tiết", "Diện tích (m²)", "Bỏ qua"])
+        # Thanh lọc danh sách lỗi chi tiết
+        h_filter = QHBoxLayout()
+        h_filter.setSpacing(8)
+        h_filter.addWidget(QLabel("Hiển thị:"))
+        self.cmb_err_filter = QComboBox()
+        self.cmb_err_filter.addItem("Tất cả loại lỗi", "__ALL__")
+        for err_key, meta in ERROR_TYPE_META.items():
+            self.cmb_err_filter.addItem(meta["label"], err_key)
+        self.cmb_err_filter.currentIndexChanged.connect(self._populate_detail_table)
+        h_filter.addWidget(self.cmb_err_filter, 1)
+
+        self.chk_hide_ignored = QCheckBox("Ẩn mục 'Không phải lỗi'")
+        self.chk_hide_ignored.setChecked(False)
+        self.chk_hide_ignored.toggled.connect(self._populate_detail_table)
+        h_filter.addWidget(self.chk_hide_ignored)
+
+        self.lbl_err_count = QLabel("0 mục")
+        self.lbl_err_count.setStyleSheet("color: #455a64; font-weight: 600;")
+        h_filter.addWidget(self.lbl_err_count)
+        l_auto.addLayout(h_filter)
+
+        # Bảng Chi tiết lỗi (8 cột)
+        self.tbl_details = QTableWidget(0, 8)
+        self.tbl_details.setHorizontalHeaderLabels([
+            "#", "Loại lỗi", "FID", "Chi tiết", "Mức độ", "Cách sửa", "Diện tích (m²)", "Không phải lỗi"
+        ])
         self.tbl_details.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_details.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_details.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_details.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.tbl_details.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_details.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_details.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_details.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_details.verticalHeader().setVisible(False)
-        self.tbl_details.setMinimumHeight(200)
+        self.tbl_details.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tbl_details.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tbl_details.setMinimumHeight(125)
         self.tbl_details.cellClicked.connect(self._on_error_cell_clicked)
-        layout.addWidget(self.tbl_details, 1)
+        self.tbl_details.itemChanged.connect(self._on_error_ignore_toggled)
+        l_auto.addWidget(self.tbl_details, 1)
 
-        # 5. Khung Tham số nâng cao
+        # Khung Tham số nâng cao (thu gọn mặc định)
         self.grp_params = QGroupBox("Tham số nâng cao (Bấm để mở rộng / thu gọn)")
         self.grp_params.setCheckable(True)
         self.grp_params.setChecked(False)
         l_params = QVBoxLayout(self.grp_params)
-        l_params.setContentsMargins(10, 6, 10, 6)
-        l_params.setSpacing(6)
+        l_params.setContentsMargins(8, 5, 8, 5)
+        l_params.setSpacing(4)
 
-        # Container chứa toàn bộ widget tham số để ẩn/hiện khi toggled
         self.w_params_content = QWidget()
-        l_content = QVBoxLayout(self.w_params_content)
-        l_content.setContentsMargins(0, 0, 0, 0)
-        l_content.setSpacing(6)
+        grid_p = QGridLayout(self.w_params_content)
+        grid_p.setContentsMargins(0, 0, 0, 0)
+        grid_p.setHorizontalSpacing(8)
+        grid_p.setVerticalSpacing(5)
 
-        h_row1 = QHBoxLayout()
-        h_row1.addWidget(QLabel("Overlap tối thiểu (m²):"))
+        # Hàng 0: Chiến lược xử lý chồng đè & trường ưu tiên
+        grid_p.addWidget(QLabel("Chồng đè:"), 0, 0)
+        self.cmb_overlap_strategy = QComboBox()
+        self.cmb_overlap_strategy.addItem("Lô nhỏ nhường lô lớn", "small_yields")
+        self.cmb_overlap_strategy.addItem("Lô lớn nhường lô nhỏ", "large_yields")
+        self.cmb_overlap_strategy.addItem("Theo trường ưu tiên", "priority_field")
+        grid_p.addWidget(self.cmb_overlap_strategy, 0, 1)
+
+        grid_p.addWidget(QLabel("Trường ưu tiên:"), 0, 2)
+        h_prio = QHBoxLayout()
+        h_prio.setSpacing(4)
+        self.cmb_priority_field = QComboBox()
+        self.cmb_priority_field.addItem("— chọn trường —", "")
+        h_prio.addWidget(self.cmb_priority_field, 1)
+        self.chk_priority_higher = QCheckBox("Lớn hơn giữ")
+        self.chk_priority_higher.setChecked(True)
+        h_prio.addWidget(self.chk_priority_higher)
+        grid_p.addLayout(h_prio, 0, 3)
+
+        # Hàng 1: Gộp chồng đè nặng
+        grid_p.addWidget(QLabel("Gộp chồng nặng ≥ (%):"), 1, 0)
+        self.spn_heavy_overlap_pct = QDoubleSpinBox()
+        self.spn_heavy_overlap_pct.setRange(0.0, 100.0)
+        self.spn_heavy_overlap_pct.setValue(80.0)
+        self.spn_heavy_overlap_pct.setSingleStep(5.0)
+        grid_p.addWidget(self.spn_heavy_overlap_pct, 1, 1)
+
+        self.chk_heavy_same_owner = QCheckBox("Chỉ khi cùng chủ:")
+        self.chk_heavy_same_owner.setChecked(True)
+        grid_p.addWidget(self.chk_heavy_same_owner, 1, 2)
+        self.cmb_owner_field = QComboBox()
+        self.cmb_owner_field.addItem("churung", "churung")
+        grid_p.addWidget(self.cmb_owner_field, 1, 3)
+
+        # Hàng 2: Trùng lặp & Đa phần
+        grid_p.addWidget(QLabel("Trùng lặp:"), 2, 0)
+        h_dup = QHBoxLayout()
+        h_dup.setSpacing(4)
+        self.cmb_dup_mode = QComboBox()
+        self.cmb_dup_mode.addItem("Chỉ gắn cờ (không xóa)", "flag_only")
+        self.cmb_dup_mode.addItem("Xóa bản sao (giữ lô lớn)", "remove_keep_largest")
+        self.cmb_dup_mode.addItem("Xóa bản sao (giữ đầu tiên)", "remove_keep_first")
+        h_dup.addWidget(self.cmb_dup_mode, 1)
+        self.chk_dup_fill_blanks = QCheckBox("Điền ô trống")
+        self.chk_dup_fill_blanks.setToolTip("Điền các ô trống của bản ghi giữ lại từ bản trùng bị xóa")
+        h_dup.addWidget(self.chk_dup_fill_blanks)
+        grid_p.addLayout(h_dup, 2, 1)
+
+        grid_p.addWidget(QLabel("Đa phần (Multipart):"), 2, 2)
+        self.cmb_multipart_mode = QComboBox()
+        self.cmb_multipart_mode.addItem("Chỉ gắn cờ", "flag_only")
+        self.cmb_multipart_mode.addItem("Tách thành đơn phần", "explode")
+        grid_p.addWidget(self.cmb_multipart_mode, 2, 3)
+
+        # Hàng 3: Láng giềng lấp khe hở & Làm sạch sâu
+        grid_p.addWidget(QLabel("Láng giềng lấp Gap:"), 3, 0)
+        self.cmb_gap_neighbor_mode = QComboBox()
+        self.cmb_gap_neighbor_mode.addItem("Chung biên dài nhất", "longest_border")
+        self.cmb_gap_neighbor_mode.addItem("Lô diện tích lớn nhất", "largest_area")
+        self.cmb_gap_neighbor_mode.addItem("Ưu tiên cùng LDLR", "same_ldlr")
+        grid_p.addWidget(self.cmb_gap_neighbor_mode, 3, 1)
+
+        grid_p.addWidget(QLabel("Làm sạch sâu (vòng):"), 3, 2)
+        h_deep = QHBoxLayout()
+        h_deep.setSpacing(6)
+        self.spn_deep_passes = QSpinBox()
+        self.spn_deep_passes.setRange(1, 3)
+        self.spn_deep_passes.setValue(1)
+        h_deep.addWidget(self.spn_deep_passes)
+        self.chk_qgis_validator = QCheckBox("QGIS Internal")
+        self.chk_qgis_validator.setChecked(False)
+        h_deep.addWidget(self.chk_qgis_validator)
+        grid_p.addLayout(h_deep, 3, 3)
+
+        # Hàng 4: Ngưỡng chồng đè & Khe hở (diện tích + độ hẹp)
+        grid_p.addWidget(QLabel("Bỏ qua overlap < (m²):"), 4, 0)
         self.spn_overlap = QDoubleSpinBox()
-        self.spn_overlap.setMaximum(1000.0)
+        self.spn_overlap.setRange(0.0, 1000.0)
+        self.spn_overlap.setDecimals(4)
         self.spn_overlap.setValue(0.01)
         self.spn_overlap.setSingleStep(0.01)
-        h_row1.addWidget(self.spn_overlap)
+        grid_p.addWidget(self.spn_overlap, 4, 1)
 
-        h_row1.addWidget(QLabel("Lấp Gap tối đa (m²):"))
+        grid_p.addWidget(QLabel("Gap tối đa (m²) / hẹp (m):"), 4, 2)
+        h_gap_thr = QHBoxLayout()
+        h_gap_thr.setSpacing(4)
         self.spn_gap = QDoubleSpinBox()
-        self.spn_gap.setMaximum(10000.0)
+        self.spn_gap.setRange(0.0, 100000.0)
         self.spn_gap.setValue(50.0)
-        h_row1.addWidget(self.spn_gap)
-        l_content.addLayout(h_row1)
+        self.spn_gap.setToolTip("Lấp khoảng hở có diện tích <= giá trị này (m²)")
+        h_gap_thr.addWidget(self.spn_gap, 1)
+        self.spn_gap_width = QDoubleSpinBox()
+        self.spn_gap_width.setRange(0.0, 100.0)
+        self.spn_gap_width.setValue(0.50)
+        self.spn_gap_width.setSingleStep(0.1)
+        self.spn_gap_width.setToolTip("Hoặc khoảng hở có độ hẹp xấp xỉ <= giá trị này (m)")
+        h_gap_thr.addWidget(self.spn_gap_width, 1)
+        grid_p.addLayout(h_gap_thr, 4, 3)
 
-        h_row2 = QHBoxLayout()
-        h_row2.addWidget(QLabel("Lô nhỏ gộp (< m²):"))
-        self.spn_small = QDoubleSpinBox()
-        self.spn_small.setMaximum(10000.0)
-        self.spn_small.setValue(10.0)
-        h_row2.addWidget(self.spn_small)
+        # Hàng 5: Dung sai nút thiếu & đỉnh thẳng hàng
+        grid_p.addWidget(QLabel("Dung sai nút thiếu (m):"), 5, 0)
+        self.spn_missing_tol = QDoubleSpinBox()
+        self.spn_missing_tol.setRange(0.0001, 10.0)
+        self.spn_missing_tol.setDecimals(4)
+        self.spn_missing_tol.setValue(0.01)
+        self.spn_missing_tol.setSingleStep(0.005)
+        grid_p.addWidget(self.spn_missing_tol, 5, 1)
 
-        h_row2.addWidget(QLabel("Lô rác/mảnh (< m²):"))
+        grid_p.addWidget(QLabel("Dung sai đỉnh thẳng hàng (m):"), 5, 2)
+        self.spn_collinear_tol = QDoubleSpinBox()
+        self.spn_collinear_tol.setRange(0.0001, 5.0)
+        self.spn_collinear_tol.setDecimals(4)
+        self.spn_collinear_tol.setValue(0.001)
+        self.spn_collinear_tol.setSingleStep(0.001)
+        grid_p.addWidget(self.spn_collinear_tol, 5, 3)
+
+        # Hàng 6: Sliver & Lô nhỏ
+        grid_p.addWidget(QLabel("Sliver tối đa (m²) / tỉ số:"), 6, 0)
+        h_sliv = QHBoxLayout()
+        h_sliv.setSpacing(4)
         self.spn_sliver = QDoubleSpinBox()
-        self.spn_sliver.setMaximum(100000.0)
-        self.spn_sliver.setValue(100.0)
-        h_row2.addWidget(self.spn_sliver)
-        l_content.addLayout(h_row2)
+        self.spn_sliver.setRange(0.0, 500000.0)
+        self.spn_sliver.setValue(10000.0)
+        h_sliv.addWidget(self.spn_sliver, 1)
+        self.spn_sliver_ratio = QDoubleSpinBox()
+        self.spn_sliver_ratio.setRange(1.0, 500.0)
+        self.spn_sliver_ratio.setValue(20.0)
+        self.spn_sliver_ratio.setToolTip("Chu vi / sqrt(Diện tích) lớn hơn ngưỡng này là vùng hình kim")
+        h_sliv.addWidget(self.spn_sliver_ratio, 1)
+        grid_p.addLayout(h_sliv, 6, 1)
 
-        # Hàng 3: Lấp lỗ rỗng & Dung sai hút dính
-        h_row3 = QHBoxLayout()
-        h_row3.addWidget(QLabel("Lấp lỗ rỗng tối đa (< m²):"))
-        self.spn_hole = QDoubleSpinBox()
-        self.spn_hole.setMaximum(10000.0)
-        self.spn_hole.setValue(50.0)
-        self.spn_hole.setToolTip("Diện tích lỗ rỗng tối đa cần lấp (m²). Nhập 0 để lấp tất cả các lỗ rỗng.")
-        h_row3.addWidget(self.spn_hole)
-
-        h_row3.addWidget(QLabel("Dung sai hút dính (m):"))
+        grid_p.addWidget(QLabel("Lô nhỏ dưới (m²) / Snap (m):"), 6, 2)
+        h_sm = QHBoxLayout()
+        h_sm.setSpacing(4)
+        self.spn_small = QDoubleSpinBox()
+        self.spn_small.setRange(0.0, 100000.0)
+        self.spn_small.setValue(10.0)
+        h_sm.addWidget(self.spn_small, 1)
         self.spn_snap = QDoubleSpinBox()
-        self.spn_snap.setMaximum(5.0)
+        self.spn_snap.setRange(0.001, 5.0)
         self.spn_snap.setValue(0.10)
         self.spn_snap.setSingleStep(0.02)
-        self.spn_snap.setToolTip("Bán kính hút các điểm nút ranh giới liền kề dính vào nhau (m)")
-        h_row3.addWidget(self.spn_snap)
-        l_content.addLayout(h_row3)
+        h_sm.addWidget(self.spn_snap, 1)
+        grid_p.addLayout(h_sm, 6, 3)
 
-        h_chks = QHBoxLayout()
-        self.chk_fix_holes = QCheckBox("Tự động lấp các lỗ rỗng mồ côi (Holes)")
-        self.chk_fix_holes.setChecked(True)
-        h_chks.addWidget(self.chk_fix_holes)
+        # Hàng 7: Lỗ thủng nội tại & tính lại dtich
+        h_hole_row = QHBoxLayout()
+        h_hole_row.setSpacing(4)
+        self.chk_fix_holes = QCheckBox("Xóa lỗ thủng < (m²):")
+        self.chk_fix_holes.setChecked(False)
+        h_hole_row.addWidget(self.chk_fix_holes)
+        self.spn_hole = QDoubleSpinBox()
+        self.spn_hole.setRange(0.0, 50000.0)
+        self.spn_hole.setValue(10.0)
+        self.spn_hole.setToolTip("Nhập 0 để xóa tất cả lỗ thủng nội tại.")
+        h_hole_row.addWidget(self.spn_hole, 1)
+        grid_p.addLayout(h_hole_row, 7, 0, 1, 2)
 
-        self.chk_recalc_area = QCheckBox("Tự động tính lại diện tích 'dtich' (ha) sau khi sửa")
+        self.chk_recalc_area = QCheckBox("Tự tính lại cột 'dtich' (ha) sau khi sửa")
         self.chk_recalc_area.setChecked(True)
-        h_chks.addWidget(self.chk_recalc_area)
-        l_content.addLayout(h_chks)
+        grid_p.addWidget(self.chk_recalc_area, 7, 2, 1, 2)
 
         l_params.addWidget(self.w_params_content)
         self.w_params_content.setVisible(False)
         self.grp_params.toggled.connect(self.w_params_content.setVisible)
+        l_auto.addWidget(self.grp_params)
 
-        layout.addWidget(self.grp_params)
+        self.tab2_subtabs.addTab(w_auto, "Quét && Sửa tự động")
 
-        # 6. Cụm công cụ xử lý & Chuẩn hóa Lô rừng
-        grp_parcel = QGroupBox("2. Cụm công cụ Biên tập và Chuẩn hóa Lô rừng")
+        # ======================================================================
+        # SUB-TAB 2: SỬA THỦ CÔNG (CTRL+Z) & CỤM CÔNG CỤ LÔ RỪNG
+        # ======================================================================
+        w_manual = QWidget()
+        l_manual = QVBoxLayout(w_manual)
+        l_manual.setContentsMargins(12, 12, 12, 12)
+        l_manual.setSpacing(12)
+
+        grp_man = QGroupBox("1. Sửa thủ công trực tiếp trên lớp đang chọn (Hỗ trợ hoàn tác Ctrl+Z)")
+        l_man = QVBoxLayout(grp_man)
+        l_man.setSpacing(8)
+
+        self.lbl_manual_selected_err = QLabel(
+            "Chưa chọn lỗi nào ở bảng chi tiết. Hãy click 1 dòng lỗi bên tab 'Quét & Sửa tự động' để sửa riêng lỗi đó."
+        )
+        self.lbl_manual_selected_err.setWordWrap(True)
+        self.lbl_manual_selected_err.setStyleSheet(
+            "background-color: #f1f8e9; border: 1px solid #c8e6c9; border-radius: 4px; padding: 8px; color: #1b5e20;"
+        )
+        l_man.addWidget(self.lbl_manual_selected_err)
+
+        h_m1 = QHBoxLayout()
+        h_m1.setSpacing(10)
+        btn_fix_one = QPushButton("Sửa riêng lỗi đang chọn (Ctrl+Z)")
+        btn_fix_one.setStyleSheet(BUTTON_PRIMARY_STYLE)
+        btn_fix_one.clicked.connect(self._run_manual_fix_selected_error)
+        h_m1.addWidget(btn_fix_one, 1)
+
+        btn_undo = QPushButton("Hoàn tác bước vừa rồi (Undo / Ctrl+Z)")
+        btn_undo.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_undo.clicked.connect(self._run_manual_undo)
+        h_m1.addWidget(btn_undo, 1)
+        l_man.addLayout(h_m1)
+
+        h_m2 = QHBoxLayout()
+        h_m2.setSpacing(10)
+        btn_merge_sel = QPushButton("Gộp các lô đang chọn trên bản đồ (Ctrl+Z)")
+        btn_merge_sel.setStyleSheet(BUTTON_ACCENT_STYLE)
+        btn_merge_sel.clicked.connect(self._run_manual_merge_selected)
+        h_m2.addWidget(btn_merge_sel, 1)
+
+        btn_hole_sel = QPushButton("Xóa lỗ thủng các lô đang chọn (Ctrl+Z)")
+        btn_hole_sel.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_hole_sel.clicked.connect(self._run_manual_delete_holes_selected)
+        h_m2.addWidget(btn_hole_sel, 1)
+        l_man.addLayout(h_m2)
+
+        l_manual.addWidget(grp_man)
+
+        # Cụm công cụ Biên tập và Chuẩn hóa Lô rừng (giữ nguyên toàn bộ 5 nút cũ)
+        grp_parcel = QGroupBox("2. Cụm công cụ Biên tập và Chuẩn hóa Lô rừng (Xuất lớp mới an toàn)")
         l_parcel = QVBoxLayout(grp_parcel)
         l_parcel.setSpacing(8)
 
-        # Hàng 1: Xử lý hình học lô (Tách Multipart, Lấp lỗ rỗng, Hút dính ranh)
         h_p1 = QHBoxLayout()
         h_p1.setSpacing(10)
 
@@ -2194,7 +2586,6 @@ class ThaiMapperDialog(QDialog):
 
         l_parcel.addLayout(h_p1)
 
-        # Hàng 2: Chuẩn hóa thuộc tính & Số hiệu lô
         h_p2 = QHBoxLayout()
         h_p2.setSpacing(10)
 
@@ -2216,7 +2607,65 @@ class ThaiMapperDialog(QDialog):
         h_p2.addWidget(btn_clean_ldlr, 1)
 
         l_parcel.addLayout(h_p2)
-        layout.addWidget(grp_parcel)
+        l_manual.addWidget(grp_parcel)
+        l_manual.addStretch(1)
+
+        self.tab2_subtabs.addTab(w_manual, "Sửa thủ công (Ctrl+Z)")
+
+        # ======================================================================
+        # SUB-TAB 3: QUÉT HÀNG LOẠT & XUẤT EXCEL
+        # ======================================================================
+        w_batch = QWidget()
+        l_batch = QVBoxLayout(w_batch)
+        l_batch.setContentsMargins(10, 10, 10, 10)
+        l_batch.setSpacing(8)
+
+        lbl_b_hint = QLabel("Tick chọn các lớp Polygon cần quét hàng loạt (dùng chung bộ Tham số nâng cao ở tab 'Quét & Sửa tự động'):")
+        lbl_b_hint.setStyleSheet("font-weight: 600; color: #263238;")
+        l_batch.addWidget(lbl_b_hint)
+
+        self.lst_batch_topo_layers = QListWidget()
+        self.lst_batch_topo_layers.setMinimumHeight(110)
+        self.lst_batch_topo_layers.setMaximumHeight(160)
+        l_batch.addWidget(self.lst_batch_topo_layers)
+
+        h_b_btns = QHBoxLayout()
+        h_b_btns.setSpacing(8)
+        btn_b_all = QPushButton("Chọn tất cả")
+        btn_b_all.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_b_all.clicked.connect(self._batch_select_all_layers)
+        h_b_btns.addWidget(btn_b_all)
+
+        btn_b_none = QPushButton("Bỏ chọn")
+        btn_b_none.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_b_none.clicked.connect(self._batch_clear_all_layers)
+        h_b_btns.addWidget(btn_b_none)
+
+        btn_b_run = QPushButton("Quét hàng loạt các lớp đã chọn")
+        btn_b_run.setStyleSheet(BUTTON_ACCENT_STYLE)
+        btn_b_run.clicked.connect(self._run_batch_check_topology)
+        h_b_btns.addWidget(btn_b_run, 1)
+
+        btn_b_export = QPushButton("Xuất báo cáo Excel / CSV")
+        btn_b_export.setStyleSheet(BUTTON_PRIMARY_STYLE)
+        btn_b_export.clicked.connect(self._run_export_topology_excel)
+        h_b_btns.addWidget(btn_b_export, 1)
+        l_batch.addLayout(h_b_btns)
+
+        self.tbl_batch_summary = QTableWidget(0, 8)
+        self.tbl_batch_summary.setHorizontalHeaderLabels([
+            "Tên lớp", "Tổng lỗi", "Hình học", "Chồng đè", "Khe hở", "Nút thiếu", "Đỉnh thừa", "Lô nhỏ/Sliver"
+        ])
+        self.tbl_batch_summary.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col_i in range(1, 8):
+            self.tbl_batch_summary.horizontalHeader().setSectionResizeMode(col_i, QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl_batch_summary.verticalHeader().setVisible(False)
+        self.tbl_batch_summary.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        l_batch.addWidget(self.tbl_batch_summary, 1)
+
+        self.tab2_subtabs.addTab(w_batch, "Quét hàng loạt && Excel")
+
+        layout.addWidget(self.tab2_subtabs, 1)
 
     # ==========================================================================
     # TAB 3: BIÊN TẬP & PRINT LAYOUT
@@ -2484,10 +2933,225 @@ class ThaiMapperDialog(QDialog):
         btn_nav = QPushButton("Mở Tab Trích lục Biến động và Vi phạm ➔")
         btn_nav.setStyleSheet(BUTTON_ACCENT_STYLE)
         btn_nav.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_nav.clicked.connect(lambda: self.tabs.setCurrentIndex(3))
+        btn_nav.clicked.connect(lambda: self.tabs.setCurrentIndex(4))
         h_nav.addWidget(lbl_nav, 1)
         h_nav.addWidget(btn_nav)
         layout.addWidget(card_nav)
+        layout.addStretch()
+
+    # ==========================================================================
+    # TAB MỚI: BIÊN TẬP BẢN ĐỒ THEO THÔNG TƯ 63/2026/TT-BNNMT (15 TRẠNG THÁI)
+    # ==========================================================================
+
+    def _build_tab_tt63(self):
+        layout = QVBoxLayout(self.tab_tt63)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(10)
+
+        # Banner tóm tắt điểm mới cốt lõi của TT 63/2026/TT-BNNMT
+        banner = QFrame()
+        banner.setStyleSheet(
+            "QFrame { background-color: #e8f5e9; border: 1px solid #81c784; border-left: 5px solid #1b5e20; border-radius: 6px; padding: 6px 10px; }"
+        )
+        b_lay = QVBoxLayout(banner)
+        b_lay.setContentsMargins(4, 2, 4, 2)
+        lbl_b = QLabel(
+            "<div style='line-height: 1.35; font-size: 8.7pt; color: #1b5e20;'>"
+            "<b>THÔNG TƯ 63/2026/TT-BNNMT (Hiệu lực 15/01/2027 - Thay thế TT 16/2025):</b> "
+            "Rút gọn bảng phân loại còn <b>15 Mã Trạng thái rừng (Phụ lục V)</b>: "
+            "<code>RGG, RGB, RGN, RNM, RNK, TNG, TNB, TNN, HG, RTC, RTM, RTK, DTR, DTTS, DTK</code>; "
+            "mô hình hành chính <b>2 cấp (Tỉnh - Xã)</b>; tỷ lệ bắt buộc theo quy mô diện tích (Điều 15) và định danh mã số rừng (Điều 16)."
+            "</div>"
+        )
+        lbl_b.setWordWrap(True)
+        b_lay.addWidget(lbl_b)
+        layout.addWidget(banner)
+
+        # KHUNG 1: Chuyển đổi 55 mã cũ -> 15 mã TT 63/2026 & Cấp Mã số Lô rừng
+        grp_conv = QGroupBox("1. Chuẩn hóa Bảng mã sang 15 Trạng thái (Phụ lục V - TT 63/2026) và Định danh Mã số Lô rừng")
+        grp_conv.setStyleSheet("QGroupBox { font-weight: 700; color: #1b5e20; }")
+        l_conv = QVBoxLayout(grp_conv)
+        l_conv.setSpacing(7)
+
+        h_lyr = QHBoxLayout()
+        h_lyr.setSpacing(8)
+        lbl_src = QLabel("Lớp rừng nguồn:")
+        lbl_src.setFixedWidth(115)
+        lbl_src.setStyleSheet("font-weight: 600; color: #37474f;")
+        self.cmb_tt63_layer = QComboBox()
+        self.cmb_tt63_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.cmb_tt63_layer.currentIndexChanged.connect(self._on_tt63_layer_changed)
+
+        btn_ref63 = QPushButton("🔄 Làm mới")
+        btn_ref63.setFixedWidth(86)
+        btn_ref63.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_ref63.clicked.connect(self._refresh_all_layer_combos)
+
+        btn_lookup63 = QPushButton("📋 Bảng 15 Mã Phụ lục V")
+        btn_lookup63.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_lookup63.clicked.connect(self._show_tt63_catalog_dialog)
+
+        h_lyr.addWidget(lbl_src)
+        h_lyr.addWidget(self.cmb_tt63_layer, 1)
+        h_lyr.addWidget(btn_ref63)
+        h_lyr.addWidget(btn_lookup63)
+        l_conv.addLayout(h_lyr)
+
+        h_code = QHBoxLayout()
+        h_code.setSpacing(10)
+        self.chk_tt63_gen_qrcode = QCheckBox("Cấp Mã số lô rừng (RT/RTN.AA.CCCCC.YYYY-XXXXXX)")
+        self.chk_tt63_gen_qrcode.setChecked(True)
+        self.chk_tt63_gen_qrcode.setObjectName("chk_success")
+
+        lbl_aa = QLabel("Mã Tỉnh (AA):")
+        self.txt_tt63_matinh = QLineEdit("66")
+        self.txt_tt63_matinh.setFixedWidth(48)
+        self.txt_tt63_matinh.setToolTip("Mã tỉnh 2 ký tự (Ví dụ: 66 = Đắk Lắk)")
+
+        lbl_cc = QLabel("Mã Xã (CCCCC):")
+        self.txt_tt63_maxa = QLineEdit("24600")
+        self.txt_tt63_maxa.setFixedWidth(72)
+        self.txt_tt63_maxa.setToolTip("Mã đơn vị hành chính cấp xã 5 ký tự")
+
+        self.chk_tt63_save_gpkg = QCheckBox("Lưu ra file .gpkg")
+        h_code.addWidget(self.chk_tt63_gen_qrcode)
+        h_code.addStretch()
+        h_code.addWidget(lbl_aa)
+        h_code.addWidget(self.txt_tt63_matinh)
+        h_code.addWidget(lbl_cc)
+        h_code.addWidget(self.txt_tt63_maxa)
+        h_code.addWidget(self.chk_tt63_save_gpkg)
+        l_conv.addLayout(h_code)
+
+        btn_conv63 = QPushButton("Chuẩn hóa Lớp sang 15 Trạng thái TT 63/2026 (Giữ vết mã cũ ldlr_cu + Lập địa 1-6)")
+        btn_conv63.setStyleSheet(BUTTON_ACCENT_STYLE)
+        btn_conv63.clicked.connect(self._run_convert_layer_tt63)
+        l_conv.addWidget(btn_conv63)
+        layout.addWidget(grp_conv)
+
+        # KHUNG 2: Biên tập Bản đồ 1-Click theo TT 63/2026 & TCVN 11565:2016
+        grp_map63 = QGroupBox("2. Biên tập Bản đồ Hiện trạng Rừng theo TT 63/2026 và TCVN 11565:2016")
+        grp_map63.setStyleSheet("QGroupBox { font-weight: 700; color: #1b5e20; }")
+        l_map63 = QVBoxLayout(grp_map63)
+        l_map63.setSpacing(7)
+
+        grid63 = QGridLayout()
+        grid63.setHorizontalSpacing(10)
+        grid63.setVerticalSpacing(6)
+
+        lbl_xa63 = QLabel("Tên Xã / Đơn vị:")
+        lbl_xa63.setFixedWidth(115)
+        lbl_xa63.setStyleSheet("font-weight: 600; color: #37474f;")
+        self.txt_tt63_xa = QLineEdit()
+        self.txt_tt63_xa.setPlaceholderText("Ví dụ: XÃ DANG KANG hoặc BQL RỪNG...")
+
+        lbl_tinh63 = QLabel("Tỉnh / Thành phố:")
+        lbl_tinh63.setStyleSheet("font-weight: 600; color: #37474f;")
+        self.txt_tt63_tinh = QLineEdit("ĐẮK LẮK")
+
+        grid63.addWidget(lbl_xa63, 0, 0)
+        grid63.addWidget(self.txt_tt63_xa, 0, 1)
+        grid63.addWidget(lbl_tinh63, 0, 2)
+        grid63.addWidget(self.txt_tt63_tinh, 0, 3)
+
+        lbl_yr63 = QLabel("Năm công bố:")
+        lbl_yr63.setStyleSheet("font-weight: 600; color: #37474f;")
+        self.spn_tt63_year = QSpinBox()
+        self.spn_tt63_year.setRange(2020, 2050)
+        self.spn_tt63_year.setValue(max(2027, datetime.now().year))
+
+        lbl_sc63 = QLabel("Tỷ lệ (Điều 15):")
+        lbl_sc63.setStyleSheet("font-weight: 600; color: #37474f;")
+        self.cmb_tt63_scale = QComboBox()
+        self.cmb_tt63_scale.addItems([
+            "1 : 5,000",
+            "1 : 10,000",
+            "1 : 25,000",
+            "1 : 50,000",
+            "1 : 100,000",
+        ])
+        self.cmb_tt63_scale.setCurrentText("1 : 25,000")
+
+        grid63.addWidget(lbl_yr63, 1, 0)
+        grid63.addWidget(self.spn_tt63_year, 1, 1)
+        grid63.addWidget(lbl_sc63, 1, 2)
+        grid63.addWidget(self.cmb_tt63_scale, 1, 3)
+
+        lbl_ps63 = QLabel("Khổ giấy in:")
+        lbl_ps63.setStyleSheet("font-weight: 600; color: #37474f;")
+        self.cmb_tt63_pagesize = QComboBox()
+        self.cmb_tt63_pagesize.addItems([
+            "Tự động chọn khổ phù hợp (A3 - A0)",
+            "A0 Ngang (1189 x 841 mm)",
+            "A0 Đứng (841 x 1189 mm)",
+            "A1 Ngang (841 x 594 mm)",
+            "A1 Đứng (594 x 841 mm)",
+            "A2 Ngang (594 x 420 mm)",
+            "A2 Đứng (420 x 594 mm)",
+            "A3 Ngang (420 x 297 mm)",
+            "A3 Đứng (297 x 420 mm)",
+            "A4 Ngang (297 x 210 mm)",
+            "A4 Đứng (210 x 297 mm)",
+        ])
+        self.cmb_tt63_pagesize.setToolTip("Chọn khổ giấy chuẩn (A0..A4) hoặc để tự động chọn khổ giấy vừa vặn theo tỷ lệ Điều 15.")
+        grid63.addWidget(lbl_ps63, 2, 0)
+        grid63.addWidget(self.cmb_tt63_pagesize, 2, 1, 1, 3)
+        l_map63.addLayout(grid63)
+
+        self.lbl_tt63_scale_rule = QLabel("<i>Tự động đối chiếu quy mô diện tích theo Điểm a khoản 4 Điều 15 - TT 63/2026...</i>")
+        self.lbl_tt63_scale_rule.setStyleSheet("color: #2e7d32; font-size: 8.5pt;")
+        l_map63.addWidget(self.lbl_tt63_scale_rule)
+
+        h_opt63 = QHBoxLayout()
+        self.chk_tt63_auto_convert = QCheckBox("Tự động tạo lớp _TT63 chuẩn 15 mã nếu lớp nguồn đang dùng mã cũ")
+        self.chk_tt63_auto_convert.setChecked(True)
+        self.chk_tt63_auto_convert.setObjectName("chk_primary")
+
+        self.chk_tt63_selected_only = QCheckBox("Chỉ biên tập vùng đang chọn")
+        self.chk_tt63_selected_only.setObjectName("chk_danger")
+        h_opt63.addWidget(self.chk_tt63_auto_convert)
+        h_opt63.addStretch()
+        h_opt63.addWidget(self.chk_tt63_selected_only)
+        l_map63.addLayout(h_opt63)
+
+        h_btn63 = QHBoxLayout()
+        h_btn63.setSpacing(10)
+        btn_full63 = QPushButton("Chạy Biên tập Bản đồ TT 63/2026 (1-Click 15 Mã Phụ lục V + Print Layout)")
+        btn_full63.setStyleSheet(BUTTON_HERO_STYLE)
+        btn_full63.clicked.connect(self._run_full_bientap_tt63)
+
+        btn_style63 = QPushButton("Chỉ Tô màu 15 Trạng thái TT 63")
+        btn_style63.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_style63.clicked.connect(self._run_style_tt63_only)
+
+        h_btn63.addWidget(btn_full63, 2)
+        h_btn63.addWidget(btn_style63, 1)
+        l_map63.addLayout(h_btn63)
+        layout.addWidget(grp_map63)
+
+        # KHUNG 3: Xuất Biểu Thống kê Chuẩn Thông tư 63/2026 (Phụ lục III, VII, VIII)
+        grp_stat63 = QGroupBox("3. Xuất Biểu Thống kê Chuẩn Thông tư 63/2026 (15 Trạng thái + Mã 4 chữ số + Tỷ lệ che phủ %)")
+        grp_stat63.setStyleSheet("QGroupBox { font-weight: 700; color: #1b5e20; }")
+        l_stat63 = QHBoxLayout(grp_stat63)
+        l_stat63.setSpacing(10)
+
+        lbl_nat = QLabel("Tổng DT tự nhiên đơn vị (ha):")
+        lbl_nat.setStyleSheet("font-weight: 600; color: #37474f;")
+        self.spn_tt63_nat_area = QDoubleSpinBox()
+        self.spn_tt63_nat_area.setRange(0.0, 10000000.0)
+        self.spn_tt63_nat_area.setDecimals(2)
+        self.spn_tt63_nat_area.setValue(0.0)
+        self.spn_tt63_nat_area.setFixedWidth(120)
+        self.spn_tt63_nat_area.setToolTip("Nhập tổng diện tích tự nhiên của xã/tỉnh để tính chính xác Tỷ lệ che phủ rừng (%) theo Phụ lục VII & VIII (Để 0 = tính trên tổng diện tích lớp bản đồ).")
+
+        btn_exp63 = QPushButton("Xuất Excel Biểu Thống kê TT 63/2026 (Phụ lục V, VII, VIII)")
+        btn_exp63.setStyleSheet(BUTTON_PRIMARY_STYLE)
+        btn_exp63.clicked.connect(self._run_export_tt63_stats)
+
+        l_stat63.addWidget(lbl_nat)
+        l_stat63.addWidget(self.spn_tt63_nat_area)
+        l_stat63.addWidget(btn_exp63, 1)
+        layout.addWidget(grp_stat63)
         layout.addStretch()
 
     # ==========================================================================
@@ -2767,14 +3431,17 @@ class ThaiMapperDialog(QDialog):
     # ==========================================================================
 
     def _build_tab5_export(self):
+        self._stat_selected_vals = []
+        self._kml_selected_vals = []
+
         layout = QVBoxLayout(self.tab5_export)
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(12)
 
         # ======================================================================
-        # KHUNG 1: XUẤT BẢNG TỔNG HỢP DIỆN TÍCH
+        # KHUNG 1: XUẤT BẢNG TỔNG HỢP DIỆN TÍCH & THUỘC TÍNH
         # ======================================================================
-        grp_stat = QGroupBox("1. Xuất Bảng Tổng hợp Diện tích (Excel / CSV UTF-8-SIG)")
+        grp_stat = QGroupBox("1. Xuất Bảng Tổng hợp Diện tích và Thuộc tính (Excel / CSV UTF-8-SIG)")
         grp_stat.setStyleSheet("QGroupBox { font-weight: 700; color: #1b5e20; }")
         l_stat = QVBoxLayout(grp_stat)
         l_stat.setSpacing(8)
@@ -2783,61 +3450,81 @@ class ThaiMapperDialog(QDialog):
         grid_s.setHorizontalSpacing(10)
         grid_s.setVerticalSpacing(8)
 
-        # Dòng 0: Chọn lớp hiện trạng rừng
-        lbl_s_lyr = QLabel("Chọn lớp hiện trạng rừng:")
-        lbl_s_lyr.setFixedWidth(165)
+        # Dòng 0: Chọn lớp nguồn hoặc lấy lớp đang chọn trên QGIS
+        lbl_s_lyr = QLabel("Chọn lớp cần xuất:")
+        lbl_s_lyr.setFixedWidth(155)
         lbl_s_lyr.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_s.addWidget(lbl_s_lyr, 0, 0)
 
+        h_s_lyr = QHBoxLayout()
+        h_s_lyr.setSpacing(8)
         self.cmb_stat_layer = QComboBox()
         self.cmb_stat_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.cmb_stat_layer.currentIndexChanged.connect(self._on_stat_layer_changed)
-        grid_s.addWidget(self.cmb_stat_layer, 0, 1)
+        h_s_lyr.addWidget(self.cmb_stat_layer, 1)
 
-        # Dòng 1: Lọc theo Chủ rừng & Checkbox chỉ xuất đối tượng chọn
-        lbl_s_owner = QLabel("Lọc theo Chủ rừng:")
-        lbl_s_owner.setFixedWidth(165)
+        btn_s_active = QPushButton("Lấy lớp đang chọn")
+        btn_s_active.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_s_active.setToolTip("Chọn nhanh lớp đang bôi chọn trên bảng Các lớp (Layers) bên trái của QGIS")
+        btn_s_active.clicked.connect(lambda: self._select_active_qgis_layer(self.cmb_stat_layer))
+        h_s_lyr.addWidget(btn_s_active)
+        grid_s.addLayout(h_s_lyr, 0, 1)
+
+        # Dòng 1: Bộ lọc đa trường & Chọn nhiều giá trị + Chỉ đối tượng đang chọn
+        lbl_s_owner = QLabel("Lọc theo tiêu chí:")
+        lbl_s_owner.setFixedWidth(155)
         lbl_s_owner.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_s.addWidget(lbl_s_owner, 1, 0)
 
         h_owner = QHBoxLayout()
-        h_owner.setSpacing(12)
-        self.cmb_stat_owner = QComboBox()
-        self.cmb_stat_owner.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.cmb_stat_owner.addItem("[Tất cả chủ rừng - Không lọc]")
-        h_owner.addWidget(self.cmb_stat_owner, 1)
+        h_owner.setSpacing(8)
+        self.cmb_stat_filter_field = QComboBox()
+        self.cmb_stat_filter_field.setFixedWidth(185)
+        self.cmb_stat_filter_field.addItem("[Không lọc - Toàn bộ]", "")
+        self.cmb_stat_filter_field.currentIndexChanged.connect(self._on_stat_filter_field_changed)
+        h_owner.addWidget(self.cmb_stat_filter_field)
 
-        self.chk_stat_selected_only = QCheckBox("Chỉ các lô đang chọn")
+        self.btn_stat_filter_vals = QPushButton("[Tất cả giá trị]")
+        self.btn_stat_filter_vals.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        self.btn_stat_filter_vals.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_stat_filter_vals.setEnabled(False)
+        self.btn_stat_filter_vals.setToolTip("Bấm để tích chọn 1 hoặc nhiều Chủ rừng / Tiểu khu / Trạng thái cần xuất")
+        self.btn_stat_filter_vals.clicked.connect(self._open_stat_multi_filter_dialog)
+        h_owner.addWidget(self.btn_stat_filter_vals, 1)
+
+        self.chk_stat_selected_only = QCheckBox("Chỉ lô đang chọn")
         self.chk_stat_selected_only.setObjectName("chk_danger")
-        self.chk_stat_selected_only.setToolTip("Chỉ thống kê các đối tượng đang được chọn (Select Features) trên bản đồ QGIS")
+        self.chk_stat_selected_only.setToolTip("Chỉ xuất các đối tượng đang được bôi chọn (Select Features) trên bản đồ QGIS")
         h_owner.addWidget(self.chk_stat_selected_only)
         grid_s.addLayout(h_owner, 1, 1)
 
         # Dòng 2: Kiểu tổng hợp diện tích
-        lbl_s_opt = QLabel("Kiểu tổng hợp diện tích:")
-        lbl_s_opt.setFixedWidth(165)
+        lbl_s_opt = QLabel("Kiểu xuất bảng:")
+        lbl_s_opt.setFixedWidth(155)
         lbl_s_opt.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_s.addWidget(lbl_s_opt, 2, 0)
 
         grid_opt = QGridLayout()
-        grid_opt.setHorizontalSpacing(16)
-        grid_opt.setVerticalSpacing(6)
+        grid_opt.setHorizontalSpacing(14)
+        grid_opt.setVerticalSpacing(5)
 
-        self.rb_stat_commune = QRadioButton("Toàn xã theo Trạng thái (LDLR)")
+        self.rb_stat_commune = QRadioButton("Tổng hợp theo Trạng thái (LDLR)")
         self.rb_stat_commune.setChecked(True)
         self.rb_stat_tk_kh = QRadioButton("Theo Tiểu khu ➔ Khoảnh ➔ LDLR")
-        self.rb_stat_owner = QRadioButton("Tổng hợp theo Chủ rừng ➔ Trạng thái (LDLR)")
+        self.rb_stat_owner = QRadioButton("Tổng hợp theo Chủ rừng / Nhóm ➔ LDLR")
         self.rb_stat_owner_detail = QRadioButton("Chi tiết Chủ rừng ➔ TK ➔ Khoảnh ➔ LDLR")
+        self.rb_stat_raw_list = QRadioButton("Danh sách chi tiết từng đối tượng (Đầy đủ các cột thuộc tính)")
 
         grid_opt.addWidget(self.rb_stat_commune, 0, 0)
         grid_opt.addWidget(self.rb_stat_tk_kh, 0, 1)
         grid_opt.addWidget(self.rb_stat_owner, 1, 0)
         grid_opt.addWidget(self.rb_stat_owner_detail, 1, 1)
+        grid_opt.addWidget(self.rb_stat_raw_list, 2, 0, 1, 2)
         grid_s.addLayout(grid_opt, 2, 1)
 
         l_stat.addLayout(grid_s)
 
-        btn_run_stat = QPushButton("📊 Xuất file Excel / CSV Thống kê Diện tích")
+        btn_run_stat = QPushButton("Xuất file Excel / CSV Thống kê Diện tích")
         btn_run_stat.setStyleSheet(BUTTON_PRIMARY_STYLE)
         btn_run_stat.clicked.connect(self._run_export_statistics)
         l_stat.addWidget(btn_run_stat)
@@ -2856,39 +3543,57 @@ class ThaiMapperDialog(QDialog):
         grid_k.setHorizontalSpacing(10)
         grid_k.setVerticalSpacing(8)
 
-        # Dòng 0: Chọn lớp hiện trạng rừng
-        lbl_k_lyr = QLabel("Chọn lớp hiện trạng rừng:")
-        lbl_k_lyr.setFixedWidth(165)
+        # Dòng 0: Chọn lớp nguồn hoặc lấy lớp đang chọn trên QGIS
+        lbl_k_lyr = QLabel("Chọn lớp cần xuất:")
+        lbl_k_lyr.setFixedWidth(155)
         lbl_k_lyr.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_k.addWidget(lbl_k_lyr, 0, 0)
 
+        h_k_lyr = QHBoxLayout()
+        h_k_lyr.setSpacing(8)
         self.cmb_kml_layer = QComboBox()
         self.cmb_kml_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.cmb_kml_layer.currentIndexChanged.connect(self._on_kml_layer_changed)
-        grid_k.addWidget(self.cmb_kml_layer, 0, 1)
+        h_k_lyr.addWidget(self.cmb_kml_layer, 1)
 
-        # Dòng 1: Lọc theo Chủ rừng & Checkbox chỉ xuất đối tượng chọn
-        lbl_k_owner = QLabel("Lọc theo Chủ rừng:")
-        lbl_k_owner.setFixedWidth(165)
+        btn_k_active = QPushButton("Lấy lớp đang chọn")
+        btn_k_active.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_k_active.setToolTip("Chọn nhanh lớp đang bôi chọn trên bảng Các lớp (Layers) bên trái của QGIS")
+        btn_k_active.clicked.connect(lambda: self._select_active_qgis_layer(self.cmb_kml_layer))
+        h_k_lyr.addWidget(btn_k_active)
+        grid_k.addLayout(h_k_lyr, 0, 1)
+
+        # Dòng 1: Bộ lọc đa trường & Chọn nhiều giá trị + Chỉ đối tượng đang chọn
+        lbl_k_owner = QLabel("Lọc theo tiêu chí:")
+        lbl_k_owner.setFixedWidth(155)
         lbl_k_owner.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_k.addWidget(lbl_k_owner, 1, 0)
 
         h_kml_owner = QHBoxLayout()
-        h_kml_owner.setSpacing(12)
-        self.cmb_kml_owner = QComboBox()
-        self.cmb_kml_owner.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.cmb_kml_owner.addItem("[Tất cả chủ rừng - Không lọc]")
-        h_kml_owner.addWidget(self.cmb_kml_owner, 1)
+        h_kml_owner.setSpacing(8)
+        self.cmb_kml_filter_field = QComboBox()
+        self.cmb_kml_filter_field.setFixedWidth(185)
+        self.cmb_kml_filter_field.addItem("[Không lọc - Toàn bộ]", "")
+        self.cmb_kml_filter_field.currentIndexChanged.connect(self._on_kml_filter_field_changed)
+        h_kml_owner.addWidget(self.cmb_kml_filter_field)
 
-        self.chk_kml_selected_only = QCheckBox("Chỉ các lô đang chọn")
+        self.btn_kml_filter_vals = QPushButton("[Tất cả giá trị]")
+        self.btn_kml_filter_vals.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        self.btn_kml_filter_vals.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_kml_filter_vals.setEnabled(False)
+        self.btn_kml_filter_vals.setToolTip("Bấm để tích chọn 1 hoặc nhiều Chủ rừng / Tiểu khu / Trạng thái cần xuất")
+        self.btn_kml_filter_vals.clicked.connect(self._open_kml_multi_filter_dialog)
+        h_kml_owner.addWidget(self.btn_kml_filter_vals, 1)
+
+        self.chk_kml_selected_only = QCheckBox("Chỉ lô đang chọn")
         self.chk_kml_selected_only.setObjectName("chk_danger")
-        self.chk_kml_selected_only.setToolTip("Chỉ xuất các đối tượng đang được chọn (Select Features) trên bản đồ QGIS")
+        self.chk_kml_selected_only.setToolTip("Chỉ xuất các đối tượng đang được bôi chọn (Select Features) trên bản đồ QGIS")
         h_kml_owner.addWidget(self.chk_kml_selected_only)
         grid_k.addLayout(h_kml_owner, 1, 1)
 
         # Dòng 2: Kiểu hiển thị & Màu sắc KML
-        lbl_k_mode = QLabel("Kiểu hiển thị & Màu sắc:")
-        lbl_k_mode.setFixedWidth(165)
+        lbl_k_mode = QLabel("Kiểu hiển thị và Màu:")
+        lbl_k_mode.setFixedWidth(155)
         lbl_k_mode.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_k.addWidget(lbl_k_mode, 2, 0)
 
@@ -2905,8 +3610,8 @@ class ThaiMapperDialog(QDialog):
         grid_k.addLayout(h_kml_modes, 2, 1)
 
         # Dòng 3: Tùy chọn đường viền & Tên chủ rừng trong nhãn
-        lbl_k_opt = QLabel("Tùy chọn hiển thị & Nhãn:")
-        lbl_k_opt.setFixedWidth(165)
+        lbl_k_opt = QLabel("Tùy chọn hiển thị:")
+        lbl_k_opt.setFixedWidth(155)
         lbl_k_opt.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_k.addWidget(lbl_k_opt, 3, 0)
 
@@ -2925,7 +3630,7 @@ class ThaiMapperDialog(QDialog):
         h_kml_extra.addWidget(lbl_line_col)
         h_kml_extra.addWidget(self.cmb_kml_line_color)
 
-        self.chk_kml_include_owner = QCheckBox("Kèm tên Chủ rừng trong nhãn lô & thông tin")
+        self.chk_kml_include_owner = QCheckBox("Kèm tên Chủ rừng trong nhãn lô và thông tin")
         self.chk_kml_include_owner.setChecked(True)
         self.chk_kml_include_owner.setObjectName("chk_success")
         h_kml_extra.addWidget(self.chk_kml_include_owner)
@@ -2992,7 +3697,7 @@ class ThaiMapperDialog(QDialog):
           <div style="background-color: #ffffff; border: 1px solid #c8e6c9; border-left: 5px solid #2e7d32; padding: 10px 14px; border-radius: 6px; margin-bottom: 10px;">
             <b style="color: #1b5e20; font-size: 10pt;">2. TAB 2: SỬA LỖI TOPOLOGY VÀ LÀM SẠCH THUỘC TÍNH</b>
             <ul style="margin: 5px 0 0 0; padding-left: 18px;">
-              <li><b>Quét và Sửa lỗi Hình học (Spatial Index):</b> Phát hiện và tự động vá lỗi tự cắt, khe hở (Gap), chồng đè (Overlap), mảnh vụn (Sliver), tách Multipart sang Singlepart. Khung <i>Tham số nâng cao</i> đóng gọn mặc định để bảng danh sách lỗi rộng rãi.</li>
+              <li><b>Quét và Sửa lỗi Hình học 11 nhóm (Spatial Index, không giới hạn 300 lô):</b> Gồm 3 tab con: <i>Quét &amp; Sửa tự động</i> (hình học không hợp lệ, chồng đè đa chiến lược &amp; gộp chồng nặng cùng chủ, khoảng hở theo diện tích &amp; độ hẹp, thiếu nút cạnh chung, chồng đỉnh/đỉnh thẳng hàng bảo toàn nút chung, lô nhỏ, vùng hình kim Sliver, trùng lặp, đa phần, lỗ thủng nội tại, lỗi thuộc tính TT16/TT63), <i>Sửa thủ công (Ctrl+Z)</i> và <i>Quét hàng loạt &amp; Xuất Excel/CSV</i>.</li>
               <li style="margin-top: 4px;"><b>Làm sạch thuộc tính (Xóa khoảng trắng):</b> Cắt khoảng trắng thừa, chuẩn hóa cột diện tích <code>dtich</code>, <b>giữ nguyên chữ hoa/thường mã <code>ldlr</code></b> để đồng bộ 2 chiều với phần mềm FRMS.</li>
               <li style="margin-top: 4px;"><b>Đánh lại số hiệu Lô rừng (Auto Renumber):</b> Đánh số lô 1, 2, 3... theo từng Khoảnh từ Bắc xuống Nam, Tây sang Đông.</li>
             </ul>
@@ -3040,7 +3745,7 @@ class ThaiMapperDialog(QDialog):
             <b style="color: #1b5e20; font-size: 10pt;">6. THÔNG TIN HỆ THỐNG VÀ BẢN QUYỀN</b><br/>
             <div style="font-size: 9pt; margin-top: 4px; line-height: 1.55;">
               <b>Bản quyền phần mềm:</b> © <b>Y Thái Niê</b> | Email: <a href="mailto:ythainie.mt09@gmail.com" style="color: #1b5e20; text-decoration: none; font-weight: bold;">ythainie.mt09@gmail.com</a><br/>
-              <b>Phiên bản:</b> Thai Mapper Plugin v3.2.4 Professional<br/>
+              <b>Phiên bản:</b> Thai Mapper Plugin v3.4.0 Professional<br/>
               <b>Tương thích:</b> QGIS 3.28, 3.34, 3.40, 3.44+ LTR (Python 3 / PyQt5)
             </div>
           </div>
@@ -3079,13 +3784,12 @@ class ThaiMapperDialog(QDialog):
             for c in tab1_combos:
                 c.setCurrentIndex(priority_idx_vec)
 
-        # 2. Combos chỉ nhận lớp Polygon (Tab 2, Tab 3, Tab 4, Tab 5)
+        # 2. Combos chỉ nhận lớp Polygon (Tab 2, Tab 3, Tab TT63, Tab 4)
         poly_combos = [
             self.cmb_topo_layer,
             self.cmb_xa_layer,
+            self.cmb_tt63_layer,
             self.cmb_vv_layer,
-            self.cmb_stat_layer,
-            self.cmb_kml_layer
         ]
         for c in poly_combos:
             if hasattr(self, c.objectName()) or c is not None:
@@ -3102,8 +3806,44 @@ class ThaiMapperDialog(QDialog):
                 c.setCurrentIndex(priority_idx_poly)
             # Tự động gợi ý tên xã theo lớp rừng đang chọn
             self._on_xa_layer_changed()
-            self._on_stat_layer_changed()
-            self._on_kml_layer_changed()
+            self._on_tt63_layer_changed()
+            self._on_topo_layer_changed()
+
+        if hasattr(self, 'lst_batch_topo_layers'):
+            self.lst_batch_topo_layers.clear()
+            for lyr in polygon_layers:
+                item = QListWidgetItem(lyr.name())
+                item.setData(Qt.ItemDataRole.UserRole, lyr.id())
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked)
+                self.lst_batch_topo_layers.addItem(item)
+
+        # 3. Combos Tab 5 (Cho phép xuất BẤT KỲ lớp Vector nào + Tùy chọn Lớp đang chọn trên QGIS)
+        tab5_combos = [self.cmb_stat_layer, self.cmb_kml_layer]
+        act_lyr = self.iface.activeLayer() if self.iface else None
+        has_act_vec = isinstance(act_lyr, QgsVectorLayer) and act_lyr.isValid()
+        for c in tab5_combos:
+            c.blockSignals(True)
+            c.clear()
+            c.addItem("★ [Lớp đang chọn trên bảng Layers QGIS]", "__ACTIVE_LAYER__")
+            for lyr in vector_layers:
+                c.addItem(f"{lyr.name()}", lyr.id())
+
+        default_tab5_idx = 0
+        if vector_layers:
+            # Ưu tiên lớp đang active nếu có, hoặc lớp _runght
+            if has_act_vec:
+                for i, lyr in enumerate(vector_layers):
+                    if lyr.id() == act_lyr.id():
+                        default_tab5_idx = i + 1
+                        break
+            else:
+                default_tab5_idx = priority_idx_vec + 1
+        for c in tab5_combos:
+            c.setCurrentIndex(default_tab5_idx)
+            c.blockSignals(False)
+        self._on_stat_layer_changed()
+        self._on_kml_layer_changed()
 
     def _on_xa_layer_changed(self):
         """Khi cmb_xa_layer thay đổi, tự động gợi ý điền Tên xã (self.txt_xa) từ tên lớp."""
@@ -3174,36 +3914,111 @@ class ThaiMapperDialog(QDialog):
         if idx >= 0:
             self.cmb_scale.setCurrentIndex(idx)
 
-    def _on_stat_layer_changed(self):
-        """Khi cmb_stat_layer thay đổi, tự động quét nạp danh sách chủ rừng."""
-        if not hasattr(self, 'cmb_stat_owner') or not hasattr(self, 'cmb_stat_layer'):
+    def _select_active_qgis_layer(self, combo):
+        """Chọn nhanh lớp đang bôi chọn trên bảng Layers của QGIS vào ComboBox."""
+        act_lyr = self.iface.activeLayer() if self.iface else None
+        if not act_lyr or not isinstance(act_lyr, QgsVectorLayer) or not act_lyr.isValid():
+            QMessageBox.information(
+                self,
+                "Thông báo",
+                "Hiện chưa có lớp Vector hợp lệ nào đang được chọn trên bảng Các lớp (Layers) bên trái của QGIS!",
+            )
             return
-        lyr = self._get_layer_by_combo(self.cmb_stat_layer)
-        self.cmb_stat_owner.blockSignals(True)
-        self.cmb_stat_owner.clear()
-        self.cmb_stat_owner.addItem("[Tất cả chủ rừng - Không lọc]")
-        if lyr:
-            owners = get_layer_forest_owners(lyr)
-            for ow in owners:
-                self.cmb_stat_owner.addItem(ow)
-        self.cmb_stat_owner.blockSignals(False)
+        idx = combo.findData(act_lyr.id())
+        if idx >= 0:
+            combo.setCurrentIndex(idx)
+        else:
+            combo.addItem(act_lyr.name(), act_lyr.id())
+            combo.setCurrentIndex(combo.count() - 1)
+        self.lbl_status.setText(f"<span style='color:#2e7d32; font-weight:bold;'>✓</span> Đã lấy lớp đang chọn: '{act_lyr.name()}'")
+
+    def _populate_tab5_filter_fields(self, layer_combo, field_combo, val_btn, is_stat=True):
+        """Nạp danh sách các cột lọc của lớp được chọn vào ComboBox trường lọc."""
+        if is_stat:
+            self._stat_selected_vals = []
+        else:
+            self._kml_selected_vals = []
+        lyr = self._get_layer_by_combo(layer_combo)
+        field_combo.blockSignals(True)
+        field_combo.clear()
+        field_combo.addItem("[Không lọc - Toàn bộ]", "")
+        if lyr and lyr.isValid():
+            for fn, label in get_layer_filterable_fields(lyr):
+                field_combo.addItem(label, fn)
+            sel_cnt = lyr.selectedFeatureCount()
+            chk = self.chk_stat_selected_only if is_stat else self.chk_kml_selected_only
+            chk.setText(f"Chỉ đang chọn ({sel_cnt})" if sel_cnt > 0 else "Chỉ lô đang chọn")
+        field_combo.blockSignals(False)
+        val_btn.setText("[Tất cả giá trị]")
+        val_btn.setEnabled(False)
+
+    def _on_stat_layer_changed(self):
+        """Khi cmb_stat_layer thay đổi, nạp danh sách các cột có thể lọc."""
+        if not hasattr(self, 'cmb_stat_filter_field') or not hasattr(self, 'cmb_stat_layer'):
+            return
+        self._populate_tab5_filter_fields(self.cmb_stat_layer, self.cmb_stat_filter_field, self.btn_stat_filter_vals, is_stat=True)
 
     def _on_kml_layer_changed(self):
-        """Khi cmb_kml_layer thay đổi, tự động quét nạp danh sách chủ rừng."""
-        if not hasattr(self, 'cmb_kml_owner') or not hasattr(self, 'cmb_kml_layer'):
+        """Khi cmb_kml_layer thay đổi, nạp danh sách các cột có thể lọc."""
+        if not hasattr(self, 'cmb_kml_filter_field') or not hasattr(self, 'cmb_kml_layer'):
             return
+        self._populate_tab5_filter_fields(self.cmb_kml_layer, self.cmb_kml_filter_field, self.btn_kml_filter_vals, is_stat=False)
+
+    def _on_stat_filter_field_changed(self):
+        self._stat_selected_vals = []
+        fld = self.cmb_stat_filter_field.currentData()
+        self.btn_stat_filter_vals.setEnabled(bool(fld))
+        self.btn_stat_filter_vals.setText("Bấm chọn giá trị lọc..." if fld else "[Tất cả giá trị]")
+
+    def _on_kml_filter_field_changed(self):
+        self._kml_selected_vals = []
+        fld = self.cmb_kml_filter_field.currentData()
+        self.btn_kml_filter_vals.setEnabled(bool(fld))
+        self.btn_kml_filter_vals.setText("Bấm chọn giá trị lọc..." if fld else "[Tất cả giá trị]")
+
+    def _update_multi_filter_btn_text(self, btn, vals):
+        if not vals:
+            btn.setText("[Tất cả giá trị]")
+        elif len(vals) == 1:
+            btn.setText(f"✓ {vals[0]}")
+        else:
+            preview = ", ".join(vals[:2])
+            extra = f" (+{len(vals) - 2})" if len(vals) > 2 else ""
+            btn.setText(f"✓ Đã chọn {len(vals)} mục: {preview}{extra}")
+
+    def _open_stat_multi_filter_dialog(self):
+        lyr = self._get_layer_by_combo(self.cmb_stat_layer)
+        fld = self.cmb_stat_filter_field.currentData()
+        if not lyr or not fld:
+            return
+        val_counts = get_field_unique_values(lyr, fld)
+        if not val_counts:
+            QMessageBox.information(self, "Thông báo", f"Trường '{fld}' không có giá trị dữ liệu nào để lọc!")
+            return
+        dlg = MultiValueFilterDialog(self, self.cmb_stat_filter_field.currentText(), val_counts, self._stat_selected_vals)
+        if dlg.exec():
+            self._stat_selected_vals = dlg.selected_values()
+            self._update_multi_filter_btn_text(self.btn_stat_filter_vals, self._stat_selected_vals)
+
+    def _open_kml_multi_filter_dialog(self):
         lyr = self._get_layer_by_combo(self.cmb_kml_layer)
-        self.cmb_kml_owner.blockSignals(True)
-        self.cmb_kml_owner.clear()
-        self.cmb_kml_owner.addItem("[Tất cả chủ rừng - Không lọc]")
-        if lyr:
-            owners = get_layer_forest_owners(lyr)
-            for ow in owners:
-                self.cmb_kml_owner.addItem(ow)
-        self.cmb_kml_owner.blockSignals(False)
+        fld = self.cmb_kml_filter_field.currentData()
+        if not lyr or not fld:
+            return
+        val_counts = get_field_unique_values(lyr, fld)
+        if not val_counts:
+            QMessageBox.information(self, "Thông báo", f"Trường '{fld}' không có giá trị dữ liệu nào để lọc!")
+            return
+        dlg = MultiValueFilterDialog(self, self.cmb_kml_filter_field.currentText(), val_counts, self._kml_selected_vals)
+        if dlg.exec():
+            self._kml_selected_vals = dlg.selected_values()
+            self._update_multi_filter_btn_text(self.btn_kml_filter_vals, self._kml_selected_vals)
 
     def _get_layer_by_combo(self, combo):
         lid = combo.currentData()
+        if lid == "__ACTIVE_LAYER__":
+            act = self.iface.activeLayer() if self.iface else None
+            return act if (isinstance(act, QgsVectorLayer) and act.isValid()) else None
         if lid:
             return QgsProject.instance().mapLayer(lid)
         return None
@@ -3345,119 +4160,377 @@ class ThaiMapperDialog(QDialog):
             QMessageBox.critical(self, "Lỗi", msg)
 
     # --- TAB 2 EVENTS ---
+    def _on_topo_layer_changed(self):
+        """Nạp lại danh sách trường cho combo Trường ưu tiên và Trường chủ rừng khi đổi lớp."""
+        if not hasattr(self, "cmb_priority_field") or not hasattr(self, "cmb_owner_field"):
+            return
+        lyr = self._get_layer_by_combo(self.cmb_topo_layer)
+        self.cmb_priority_field.clear()
+        self.cmb_priority_field.addItem("— chọn một trường —", "")
+        self.cmb_owner_field.clear()
+        owner_default_idx = 0
+        if lyr and lyr.isValid():
+            fnames = [f.name() for f in lyr.fields()]
+            for fname in fnames:
+                self.cmb_priority_field.addItem(fname, fname)
+                self.cmb_owner_field.addItem(fname, fname)
+            for idx, fname in enumerate(fnames):
+                if fname.lower() in ("churung", "chu_rung", "ten_chu", "chusd"):
+                    owner_default_idx = idx
+                    break
+            if fnames:
+                self.cmb_owner_field.setCurrentIndex(owner_default_idx)
+        else:
+            self.cmb_owner_field.addItem("churung", "churung")
+
+    def _collect_topo_params(self):
+        """Gom toàn bộ tham số kiểm tra và sửa Topology từ giao diện."""
+        ignored_keys = {
+            (err.error_type, str(err.fid))
+            for err in (self.current_errors or [])
+            if getattr(err, "ignored", False)
+        }
+        return {
+            "min_overlap_area": self.spn_overlap.value(),
+            "max_gap_area": self.spn_gap.value(),
+            "max_gap_width": self.spn_gap_width.value(),
+            "missing_vertex_tol": self.spn_missing_tol.value(),
+            "collinear_tol": self.spn_collinear_tol.value(),
+            "dup_node_tolerance": self.spn_collinear_tol.value(),
+            "max_small_poly": self.spn_small.value(),
+            "max_sliver_area": self.spn_sliver.value(),
+            "sliver_ratio": self.spn_sliver_ratio.value(),
+            "max_hole_area": self.spn_hole.value(),
+            "snap_tolerance": self.spn_snap.value(),
+            "recalc_area": self.chk_recalc_area.isChecked(),
+            "use_qgis_validator": self.chk_qgis_validator.isChecked(),
+            "overlap_strategy": self.cmb_overlap_strategy.currentData() or "small_yields",
+            "priority_field": self.cmb_priority_field.currentData() or "",
+            "priority_higher_keeps": self.chk_priority_higher.isChecked(),
+            "heavy_overlap_pct": self.spn_heavy_overlap_pct.value(),
+            "heavy_overlap_same_owner": self.chk_heavy_same_owner.isChecked(),
+            "owner_field": self.cmb_owner_field.currentData() or "churung",
+            "duplicate_mode": self.cmb_dup_mode.currentData() or "flag_only",
+            "duplicate_fill_blanks": self.chk_dup_fill_blanks.isChecked(),
+            "multipart_mode": self.cmb_multipart_mode.currentData() or "flag_only",
+            "gap_neighbor_mode": self.cmb_gap_neighbor_mode.currentData() or "longest_border",
+            "deep_clean_passes": self.spn_deep_passes.value(),
+            "ignored_error_keys": ignored_keys,
+        }
+
+    def _get_error_by_id(self, error_id):
+        for err in (self.current_errors or []):
+            if err.error_id == error_id:
+                return err
+        return None
+
+    def _cancel_topo_task(self):
+        self._topo_cancel_requested = True
+        self.lbl_status.setText("⏳ Đang dừng tác vụ theo yêu cầu...")
+
+    def _set_topo_busy(self, busy, initial_msg=""):
+        self._topo_cancel_requested = False
+        if hasattr(self, "w_topo_progress"):
+            self.w_topo_progress.setVisible(busy)
+            self.prg_topo.setValue(0)
+            if initial_msg:
+                self.prg_topo.setFormat(f"%p% - {initial_msg}")
+        for btn_name in ("btn_check_topo", "btn_fix_topo", "btn_mark_errors"):
+            btn = getattr(self, btn_name, None)
+            if btn:
+                btn.setEnabled(not busy)
+
+    def _on_topo_progress(self, pct, text):
+        if hasattr(self, "prg_topo"):
+            self.prg_topo.setValue(max(0, min(100, int(pct))))
+            short_txt = text[:48] + "..." if len(text) > 48 else text
+            self.prg_topo.setFormat(f"%p% - {short_txt}")
+        self.lbl_status.setText(f"⏳ {text}")
+        QApplication.processEvents()
+
     def _run_check_topology(self):
         lyr = self._get_layer_by_combo(self.cmb_topo_layer)
         if not lyr:
             QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp Polygon cần kiểm tra!")
             return
 
-        params = {
-            'min_overlap_area': self.spn_overlap.value(),
-            'max_gap_area': self.spn_gap.value(),
-            'max_small_poly': self.spn_small.value(),
-            'max_sliver_area': self.spn_sliver.value()
-        }
+        params = self._collect_topo_params()
         self.checker = TopologyChecker(lyr, params)
-        self.lbl_status.setText("⏳ Đang quét kiểm tra Topology và thuộc tính...")
+        self._set_topo_busy(True, "Đang quét lỗi Topology...")
+        self.lbl_status.setText("⏳ Đang quét kiểm tra 11 nhóm lỗi Topology và thuộc tính...")
         QApplication.processEvents()
 
-        ok, msg, errors = self.checker.run_check()
-        self.current_errors = errors
+        try:
+            ok, msg, errors = self.checker.run_check(
+                progress_callback=self._on_topo_progress,
+                cancel_check=lambda: self._topo_cancel_requested,
+            )
+        finally:
+            self._set_topo_busy(False)
 
-        # Cập nhật bảng tóm tắt
+        if self._topo_cancel_requested:
+            self.lbl_status.setText("Đã hủy kiểm tra Topology.")
+            return
+        if not ok:
+            QMessageBox.warning(self, "Cảnh báo", msg)
+            return
+        self.current_errors = errors
+        self._selected_error_id = None
+
+        # Cập nhật bảng tóm tắt theo thứ tự chuẩn ERROR_TYPE_META
         summary_counts = {}
         for err in errors:
             summary_counts[err.error_type] = summary_counts.get(err.error_type, 0) + 1
 
         self.tbl_summary.setRowCount(0)
         row = 0
-        for err_type, count in summary_counts.items():
+        for err_type, meta in ERROR_TYPE_META.items():
+            count = summary_counts.get(err_type, 0)
+            if count == 0:
+                continue
             self.tbl_summary.insertRow(row)
-            self.tbl_summary.setItem(row, 0, QTableWidgetItem(err_type))
-            self.tbl_summary.setItem(row, 1, QTableWidgetItem(str(count)))
-            sev_item = QTableWidgetItem("ERROR" if err_type in ('OVERLAP', 'INVALID_GEOM') else "WARNING")
-            if err_type in ('OVERLAP', 'INVALID_GEOM'):
-                sev_item.setForeground(QColor(220, 20, 20))
+
+            lbl_item = QTableWidgetItem(meta["label"])
+            lbl_item.setData(Qt.ItemDataRole.UserRole, err_type)
+            self.tbl_summary.setItem(row, 0, lbl_item)
+
+            cnt_item = QTableWidgetItem(str(count))
+            cnt_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            if meta["severity"] == "ERROR":
+                cnt_item.setForeground(QColor(211, 47, 47))
             else:
-                sev_item.setForeground(QColor(230, 140, 0))
-            self.tbl_summary.setItem(row, 2, sev_item)
+                cnt_item.setForeground(QColor(230, 119, 0))
+            bold_font = cnt_item.font()
+            bold_font.setBold(True)
+            cnt_item.setFont(bold_font)
+            self.tbl_summary.setItem(row, 1, cnt_item)
+
+            mode_item = QTableWidgetItem(meta["fix_mode"])
+            mode_item.setForeground(QColor(69, 90, 100))
+            self.tbl_summary.setItem(row, 2, mode_item)
+
+            btn_show = QPushButton("Hiển thị")
+            btn_show.setStyleSheet("QPushButton { padding: 2px 8px; font-size: 8.5pt; }")
+            btn_show.clicked.connect(lambda _checked=False, et=err_type: self._highlight_error_type(et))
+            self.tbl_summary.setCellWidget(row, 3, btn_show)
 
             chk_item = QTableWidgetItem()
-            chk_item.setCheckState(Qt.CheckState.Checked)
-            self.tbl_summary.setItem(row, 3, chk_item)
+            chk_item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            default_on = meta.get("default_fix", False)
+            if err_type == "DUPLICATE_GEOM" and self.cmb_dup_mode.currentData() != "flag_only":
+                default_on = True
+            elif err_type == "MULTIPART" and self.cmb_multipart_mode.currentData() == "explode":
+                default_on = True
+            elif err_type == "INTERIOR_HOLE" and self.chk_fix_holes.isChecked():
+                default_on = True
+            chk_item.setCheckState(Qt.CheckState.Checked if default_on else Qt.CheckState.Unchecked)
+            self.tbl_summary.setItem(row, 4, chk_item)
             row += 1
 
-        # Cập nhật bảng chi tiết
+        self._populate_detail_table()
+        self.lbl_status.setText(f"<span style='color: #e65100; font-weight: bold;'>!</span> Đã phát hiện {len(errors)} vấn đề cần lưu ý.")
+        QMessageBox.information(self, "Kết quả kiểm tra", f"Quá trình quét hoàn tất!\nTìm thấy {len(errors)} lỗi / cảnh báo trên lớp '{lyr.name()}'.")
+
+    def _populate_detail_table(self):
+        """Đổ dữ liệu bảng chi tiết lỗi theo bộ lọc loại lỗi và tùy chọn ẩn mục 'Không phải lỗi'."""
+        filter_key = self.cmb_err_filter.currentData() if hasattr(self, "cmb_err_filter") else "__ALL__"
+        hide_ignored = self.chk_hide_ignored.isChecked() if hasattr(self, "chk_hide_ignored") else False
+
+        filtered = []
+        for err in (self.current_errors or []):
+            if filter_key and filter_key != "__ALL__" and err.error_type != filter_key:
+                continue
+            if hide_ignored and err.ignored:
+                continue
+            filtered.append(err)
+
+        self.tbl_details.blockSignals(True)
         self.tbl_details.setRowCount(0)
-        for idx, err in enumerate(errors):
+        for idx, err in enumerate(filtered):
             self.tbl_details.insertRow(idx)
-            self.tbl_details.setItem(idx, 0, QTableWidgetItem(str(err.error_id)))
-            self.tbl_details.setItem(idx, 1, QTableWidgetItem(err.error_type))
+
+            id_item = QTableWidgetItem(str(err.error_id))
+            id_item.setData(Qt.ItemDataRole.UserRole, err.error_id)
+            id_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.tbl_details.setItem(idx, 0, id_item)
+
+            self.tbl_details.setItem(idx, 1, QTableWidgetItem(err.label))
             self.tbl_details.setItem(idx, 2, QTableWidgetItem(str(err.fid)))
-            self.tbl_details.setItem(idx, 3, QTableWidgetItem(err.details))
-            self.tbl_details.setItem(idx, 4, QTableWidgetItem(str(err.area_m2)))
+            det_item = QTableWidgetItem(err.details)
+            det_item.setToolTip(err.details)
+            self.tbl_details.setItem(idx, 3, det_item)
+
+            sev_lbl = "Lỗi nặng" if err.severity == "ERROR" else "Cảnh báo"
+            sev_item = QTableWidgetItem(sev_lbl)
+            sev_item.setForeground(QColor(211, 47, 47) if err.severity == "ERROR" else QColor(230, 119, 0))
+            sev_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.tbl_details.setItem(idx, 4, sev_item)
+
+            self.tbl_details.setItem(idx, 5, QTableWidgetItem(err.fix_mode))
+
+            area_item = QTableWidgetItem(f"{err.area_m2:,.2f}")
+            area_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.tbl_details.setItem(idx, 6, area_item)
 
             chk_ignore = QTableWidgetItem()
-            chk_ignore.setCheckState(Qt.CheckState.Unchecked)
-            self.tbl_details.setItem(idx, 5, chk_ignore)
+            chk_ignore.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            chk_ignore.setCheckState(Qt.CheckState.Checked if err.ignored else Qt.CheckState.Unchecked)
+            self.tbl_details.setItem(idx, 7, chk_ignore)
 
-        self.lbl_status.setText(f"<span style='color: #e65100; font-weight: bold;'>!</span> Đã phát hiện {len(errors)} vấn đề cần lưu ý.")
-        QMessageBox.information(self, "Kết quả kiểm tra", f"Quá trình quét hoàn tất!\nTìm thấy {len(errors)} lỗi / cảnh báo.")
+        self.tbl_details.blockSignals(False)
+        if hasattr(self, "lbl_err_count"):
+            self.lbl_err_count.setText(f"{len(filtered)} mục")
+
+    def _on_error_ignore_toggled(self, item):
+        if not item or item.column() != 7:
+            return
+        row = item.row()
+        id_item = self.tbl_details.item(row, 0)
+        if not id_item:
+            return
+        err_id = id_item.data(Qt.ItemDataRole.UserRole)
+        err = self._get_error_by_id(err_id)
+        if err:
+            err.ignored = (item.checkState() == Qt.CheckState.Checked)
+            if self.chk_hide_ignored.isChecked() and err.ignored:
+                self._populate_detail_table()
 
     def _on_error_cell_clicked(self, row, col):
-        if row < 0 or row >= len(self.current_errors):
+        id_item = self.tbl_details.item(row, 0)
+        if not id_item:
             return
-        err = self.current_errors[row]
+        err_id = id_item.data(Qt.ItemDataRole.UserRole)
+        err = self._get_error_by_id(err_id)
+        if not err:
+            return
+
+        self._selected_error_id = err.error_id
+        if hasattr(self, "lbl_manual_selected_err"):
+            self.lbl_manual_selected_err.setText(
+                f"Đang chọn lỗi #{err.error_id}: [{err.label}] — FID: {err.fid}\n{err.details}"
+            )
+
         lyr = self._get_layer_by_combo(self.cmb_topo_layer)
         if not lyr or not self.iface:
             return
 
         canvas = self.iface.mapCanvas()
         if err.geom and not err.geom.isEmpty():
-            canvas.setExtent(err.geom.boundingBox())
+            bb = err.geom.boundingBox()
+            bb.grow(max(bb.width(), bb.height(), 2.0) * 0.6)
+            canvas.setExtent(bb)
             canvas.refresh()
-            # Nháy sáng nếu có FID
             if isinstance(err.fid, int):
                 canvas.flashFeatureIds(lyr, [err.fid])
+            else:
+                fids_to_flash = []
+                extra = err.extra_data or {}
+                for k in ("fid", "fid1", "fid2"):
+                    if isinstance(extra.get(k), int):
+                        fids_to_flash.append(extra[k])
+                if fids_to_flash:
+                    canvas.flashFeatureIds(lyr, fids_to_flash)
+
+    def _highlight_error_type(self, err_type):
+        """Lọc bảng chi tiết theo loại lỗi và zoom/flash tất cả đối tượng thuộc nhóm lỗi đó."""
+        idx_f = self.cmb_err_filter.findData(err_type)
+        if idx_f >= 0:
+            self.cmb_err_filter.setCurrentIndex(idx_f)
+
+        matching = [err for err in (self.current_errors or []) if err.error_type == err_type and not err.ignored]
+        if not matching or not self.iface:
+            return
+
+        lyr = self._get_layer_by_combo(self.cmb_topo_layer)
+        canvas = self.iface.mapCanvas()
+        combined_bb = None
+        fids = []
+        for err in matching:
+            if err.geom and not err.geom.isEmpty():
+                bb = err.geom.boundingBox()
+                if combined_bb is None:
+                    combined_bb = bb
+                else:
+                    combined_bb.combineExtentWith(bb)
+            if isinstance(err.fid, int):
+                fids.append(err.fid)
+            else:
+                extra = err.extra_data or {}
+                for k in ("fid", "fid1", "fid2"):
+                    if isinstance(extra.get(k), int):
+                        fids.append(extra[k])
+
+        if combined_bb is not None and not combined_bb.isEmpty():
+            combined_bb.grow(max(combined_bb.width(), combined_bb.height(), 5.0) * 0.15)
+            canvas.setExtent(combined_bb)
+            canvas.refresh()
+        if lyr and fids:
+            canvas.flashFeatureIds(lyr, list(set(fids)))
 
     def _mark_errors_on_map(self):
-        if not self.current_errors:
-            QMessageBox.information(self, "Thông báo", "Chưa có lỗi nào để đánh dấu. Vui lòng bấm Kiểm tra lỗi trước!")
+        active_errors = [err for err in (self.current_errors or []) if not err.ignored]
+        if not active_errors:
+            QMessageBox.information(self, "Thông báo", "Chưa có lỗi nào để đánh dấu. Vui lòng bấm Quét lỗi trước!")
             return
+
+        project = QgsProject.instance()
+        for existing in list(project.mapLayersByName("Cac_Diem_Loi_Topology")):
+            project.removeMapLayer(existing.id())
 
         lyr = self._get_layer_by_combo(self.cmb_topo_layer)
         crs_auth = lyr.crs().authid() if lyr else "EPSG:9218"
         err_layer = QgsVectorLayer(f"Point?crs={crs_auth}", "Cac_Diem_Loi_Topology", "memory")
         dp = err_layer.dataProvider()
-        dp.addAttributes([QgsField("loai_loi", 10), QgsField("chi_tiet", 10)])
+        dp.addAttributes([
+            QgsField("loai_loi", 10),
+            QgsField("fid_loi", 10),
+            QgsField("muc_do", 10),
+            QgsField("chi_tiet", 10),
+        ])
         err_layer.updateFields()
 
         feats = []
-        for err in self.current_errors:
-            if err.geom and not err.geom.isEmpty():
-                pt = err.geom.centroid().asPoint()
-                f = QgsFeature()
-                f.setGeometry(QgsGeometry.fromPointXY(pt))
-                f.setAttributes([err.error_type, err.details])
-                feats.append(f)
+        used_types = set()
+        for err in active_errors:
+            cx, cy = err.get_centroid_xy()
+            if cx is None or cy is None:
+                continue
+            pt = err.geom.centroid().asPoint()
+            feat = QgsFeature()
+            feat.setGeometry(QgsGeometry.fromPointXY(pt))
+            feat.setAttributes([err.error_type, str(err.fid), err.severity, err.details])
+            feats.append(feat)
+            used_types.add(err.error_type)
 
         dp.addFeatures(feats)
         err_layer.updateExtents()
 
-        # Tạo ký hiệu hình thoi màu đỏ cảnh báo
-        sym = QgsMarkerSymbol()
-        sym.deleteSymbolLayer(0)
-        sl = QgsSimpleMarkerSymbolLayer()
-        sl.setShape(QgsSimpleMarkerSymbolLayer.Shape.Diamond)
-        sl.setSize(5.5)
-        sl.setColor(QColor(255, 0, 0, 220))
-        sl.setStrokeColor(QColor(255, 255, 255))
-        sl.setStrokeWidth(0.4)
-        sym.appendSymbolLayer(sl)
-        err_layer.renderer().setSymbol(sym)
+        # Phân màu theo từng loại lỗi (Categorized Renderer)
+        categories = []
+        for et in ERROR_TYPE_META.keys():
+            if et not in used_types:
+                continue
+            meta = ERROR_TYPE_META[et]
+            sym = QgsMarkerSymbol()
+            sym.deleteSymbolLayer(0)
+            sl = QgsSimpleMarkerSymbolLayer()
+            sl.setShape(QgsSimpleMarkerSymbolLayer.Shape.Diamond)
+            sl.setSize(4.5 if meta["severity"] == "ERROR" else 3.8)
+            sl.setColor(QColor(meta["color"]))
+            sl.setStrokeColor(QColor(255, 255, 255))
+            sl.setStrokeWidth(0.35)
+            sym.appendSymbolLayer(sl)
+            categories.append(QgsRendererCategory(et, sym, meta["label"]))
 
-        QgsProject.instance().addMapLayer(err_layer)
-        QMessageBox.information(self, "Thành công", f"Đã đánh dấu {len(feats)} điểm lỗi lên bản đồ qua lớp 'Cac_Diem_Loi_Topology'!")
+        if categories:
+            err_layer.setRenderer(QgsCategorizedSymbolRenderer("loai_loi", categories))
+
+        project.addMapLayer(err_layer)
+        QMessageBox.information(
+            self,
+            "Thành công",
+            f"Đã đánh dấu {len(feats)} điểm lỗi (phân màu theo {len(categories)} nhóm) lên lớp 'Cac_Diem_Loi_Topology'!"
+        )
 
     def _run_fix_topology(self):
         lyr = self._get_layer_by_combo(self.cmb_topo_layer)
@@ -3465,31 +4538,54 @@ class ThaiMapperDialog(QDialog):
             QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp Polygon cần sửa!")
             return
 
-        params = {
-            'min_overlap_area': self.spn_overlap.value(),
-            'max_gap_area': self.spn_gap.value(),
-            'max_small_poly': self.spn_small.value(),
-            'max_sliver_area': self.spn_sliver.value(),
-            'max_hole_area': self.spn_hole.value(),
-            'snap_tolerance': self.spn_snap.value(),
-            'recalc_area': self.chk_recalc_area.isChecked()
-        }
+        # Đọc lựa chọn sửa từ bảng tóm tắt (nếu đã quét)
+        checked_types = {}
+        for row_i in range(self.tbl_summary.rowCount()):
+            lbl_item = self.tbl_summary.item(row_i, 0)
+            chk_item = self.tbl_summary.item(row_i, 4)
+            if lbl_item and chk_item:
+                et = lbl_item.data(Qt.ItemDataRole.UserRole)
+                checked_types[et] = (chk_item.checkState() == Qt.CheckState.Checked)
+
+        has_summary = bool(checked_types)
+        params = self._collect_topo_params()
         fix_options = {
-            'fix_invalid': True,
-            'fix_dup_nodes': True,
-            'fix_overlaps': True,
-            'fix_gaps': True,
-            'fix_slivers': True,
-            'fix_holes': self.chk_fix_holes.isChecked(),
-            'recalc_area': self.chk_recalc_area.isChecked()
+            "fix_invalid": True,  # Luôn chạy đầu tiên
+            "fix_overlaps": checked_types.get("OVERLAP", True) if has_summary else True,
+            "fix_gaps": checked_types.get("GAP", True) if has_summary else True,
+            "fix_missing_vertices": checked_types.get("MISSING_VERTEX", True) if has_summary else True,
+            "fix_redundant_vertices": checked_types.get("REDUNDANT_VERTEX", True) if has_summary else True,
+            "fix_small_polys": checked_types.get("SMALL_POLY", False) if has_summary else False,
+            "fix_slivers": checked_types.get("SLIVER", False) if has_summary else False,
+            "fix_duplicates": (
+                checked_types.get("DUPLICATE_GEOM", False) if has_summary else (params["duplicate_mode"] != "flag_only")
+            ),
+            "fix_multipart": (
+                checked_types.get("MULTIPART", False) if has_summary else (params["multipart_mode"] == "explode")
+            ),
+            "fix_holes": (
+                checked_types.get("INTERIOR_HOLE", self.chk_fix_holes.isChecked()) if has_summary else self.chk_fix_holes.isChecked()
+            ),
+            "recalc_area": self.chk_recalc_area.isChecked(),
         }
         fixer = TopologyFixer(lyr, params)
-        self.lbl_status.setText("⏳ Đang thực hiện sửa tự động các lỗi...")
+        self._set_topo_busy(True, "Đang sửa lỗi Topology...")
+        self.lbl_status.setText("⏳ Đang thực hiện sửa tự động các lỗi đã chọn...")
         QApplication.processEvents()
 
-        ok, msg, res_layer = fixer.run_fix_pipeline(fix_options=fix_options)
+        try:
+            ok, msg, res_layer = fixer.run_fix_pipeline(
+                fix_options=fix_options,
+                progress_callback=self._on_topo_progress,
+                cancel_check=lambda: self._topo_cancel_requested,
+            )
+        finally:
+            self._set_topo_busy(False)
+
+        if self._topo_cancel_requested:
+            self.lbl_status.setText("Đã hủy sửa tự động Topology.")
+            return
         if ok and res_layer:
-            # Tự động tô màu LDLR cho lớp mới sửa
             try:
                 apply_style_runght(res_layer)
             except Exception as err:
@@ -3497,6 +4593,163 @@ class ThaiMapperDialog(QDialog):
             QgsProject.instance().addMapLayer(res_layer)
             self._refresh_all_layer_combos()
             self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Sửa lỗi Topology hoàn tất!")
+            QMessageBox.information(self, "Thành công", msg)
+        else:
+            QMessageBox.critical(self, "Lỗi", msg)
+
+    def _run_manual_fix_selected_error(self):
+        lyr = self._get_layer_by_combo(self.cmb_topo_layer)
+        if not lyr:
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp Polygon!")
+            return
+        err = self._get_error_by_id(self._selected_error_id)
+        if not err:
+            QMessageBox.information(self, "Thông báo", "Vui lòng chọn 1 dòng lỗi bên tab 'Quét & Sửa tự động' trước!")
+            return
+        ok, msg = fix_single_error_in_place(lyr, err, params=self._collect_topo_params())
+        if ok:
+            self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> " + msg)
+            QMessageBox.information(self, "Thành công", msg)
+        else:
+            QMessageBox.warning(self, "Thông báo", msg)
+
+    def _run_manual_merge_selected(self):
+        lyr = self._get_layer_by_combo(self.cmb_topo_layer)
+        if not lyr:
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp Polygon!")
+            return
+        ok, msg = merge_selected_features_in_place(lyr)
+        if ok:
+            self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> " + msg)
+            QMessageBox.information(self, "Thành công", msg)
+        else:
+            QMessageBox.warning(self, "Thông báo", msg)
+
+    def _run_manual_delete_holes_selected(self):
+        lyr = self._get_layer_by_combo(self.cmb_topo_layer)
+        if not lyr:
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp Polygon!")
+            return
+        ok, msg = delete_holes_selected_in_place(lyr, max_hole_area=self.spn_hole.value())
+        if ok:
+            self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> " + msg)
+            QMessageBox.information(self, "Thành công", msg)
+        else:
+            QMessageBox.warning(self, "Thông báo", msg)
+
+    def _run_manual_undo(self):
+        lyr = self._get_layer_by_combo(self.cmb_topo_layer)
+        if not lyr or not lyr.isEditable():
+            QMessageBox.information(self, "Thông báo", "Lớp hiện chưa ở chế độ chỉnh sửa để hoàn tác.")
+            return
+        undo_stack = lyr.undoStack()
+        if undo_stack and undo_stack.canUndo():
+            undo_stack.undo()
+            lyr.triggerRepaint()
+            self.lbl_status.setText("↩ Đã hoàn tác (Undo) bước sửa vừa rồi.")
+        else:
+            QMessageBox.information(self, "Thông báo", "Không có bước chỉnh sửa nào để hoàn tác.")
+
+    def _batch_select_all_layers(self):
+        for idx in range(self.lst_batch_topo_layers.count()):
+            self.lst_batch_topo_layers.item(idx).setCheckState(Qt.CheckState.Checked)
+
+    def _batch_clear_all_layers(self):
+        for idx in range(self.lst_batch_topo_layers.count()):
+            self.lst_batch_topo_layers.item(idx).setCheckState(Qt.CheckState.Unchecked)
+
+    def _run_batch_check_topology(self):
+        selected_layers = []
+        project = QgsProject.instance()
+        for idx in range(self.lst_batch_topo_layers.count()):
+            item = self.lst_batch_topo_layers.item(idx)
+            if item.checkState() == Qt.CheckState.Checked:
+                lid = item.data(Qt.ItemDataRole.UserRole)
+                lyr = project.mapLayer(lid)
+                if lyr and lyr.isValid():
+                    selected_layers.append(lyr)
+
+        if not selected_layers:
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng tick chọn ít nhất 1 lớp Polygon để quét hàng loạt!")
+            return
+
+        self._set_topo_busy(True, "Đang quét hàng loạt...")
+        self.lbl_status.setText(f"⏳ Đang quét hàng loạt {len(selected_layers)} lớp Polygon...")
+        QApplication.processEvents()
+
+        try:
+            self.batch_results = batch_check_layers(
+                selected_layers,
+                params=self._collect_topo_params(),
+                progress_callback=self._on_topo_progress,
+                cancel_check=lambda: self._topo_cancel_requested,
+            )
+        finally:
+            self._set_topo_busy(False)
+
+        if self._topo_cancel_requested:
+            self.lbl_status.setText("Đã hủy quét hàng loạt.")
+            return
+        self.tbl_batch_summary.setRowCount(0)
+        total_all = 0
+        for row_i, res in enumerate(self.batch_results):
+            self.tbl_batch_summary.insertRow(row_i)
+            c = res["counts_by_type"]
+            total_all += res["total"]
+            vals = [
+                res["layer_name"],
+                res["total"],
+                c.get("INVALID_GEOM", 0),
+                c.get("OVERLAP", 0) + c.get("DUPLICATE_GEOM", 0),
+                c.get("GAP", 0),
+                c.get("MISSING_VERTEX", 0),
+                c.get("REDUNDANT_VERTEX", 0),
+                c.get("SMALL_POLY", 0) + c.get("SLIVER", 0),
+            ]
+            for col_i, val in enumerate(vals):
+                it = QTableWidgetItem(str(val))
+                if col_i > 0:
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.tbl_batch_summary.setItem(row_i, col_i, it)
+
+        self.lbl_status.setText(f"<span style='color: #2e7d32; font-weight: bold;'>✓</span> Đã quét xong {len(self.batch_results)} lớp — tổng {total_all} lỗi.")
+        QMessageBox.information(
+            self, "Hoàn tất quét hàng loạt",
+            f"Đã quét xong {len(self.batch_results)} lớp Polygon.\nTổng cộng phát hiện {total_all} lỗi / cảnh báo."
+        )
+
+    def _run_export_topology_excel(self):
+        results_to_export = list(self.batch_results or [])
+        if not results_to_export and self.current_errors:
+            lyr = self._get_layer_by_combo(self.cmb_topo_layer)
+            counts = {}
+            for err in self.current_errors:
+                counts[err.error_type] = counts.get(err.error_type, 0) + 1
+            results_to_export = [{
+                "layer_name": lyr.name() if lyr else "Lop_Kiem_Tra",
+                "layer_id": lyr.id() if lyr else "",
+                "total": len(self.current_errors),
+                "counts_by_type": counts,
+                "errors": self.current_errors,
+            }]
+
+        if not results_to_export:
+            QMessageBox.warning(self, "Cảnh báo", "Chưa có kết quả quét lỗi nào để xuất báo cáo!")
+            return
+
+        default_name = f"Bao_Cao_Loi_Topology_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+        out_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Lưu báo cáo lỗi Topology",
+            default_name,
+            "Excel (*.xlsx);;CSV UTF-8 (*.csv)",
+        )
+        if not out_path:
+            return
+
+        ok, msg = export_topology_report(results_to_export, out_path)
+        if ok:
+            self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Đã xuất báo cáo lỗi Topology.")
             QMessageBox.information(self, "Thành công", msg)
         else:
             QMessageBox.critical(self, "Lỗi", msg)
@@ -4100,11 +5353,218 @@ class ThaiMapperDialog(QDialog):
             f"Gợi ý: Tất cả các mục đã được mở khóa và đặt tên rõ ràng trong danh sách mục bên phải để bạn tùy ý co kéo, di chuyển và chỉnh sửa trực tiếp."
         )
 
+    # --- TAB TT 63/2026 EVENTS ---
+    def _on_tt63_layer_changed(self):
+        if not hasattr(self, "cmb_tt63_layer") or not hasattr(self, "txt_tt63_xa"):
+            return
+        lyr = self._get_layer_by_combo(self.cmb_tt63_layer)
+        if not lyr or not lyr.isValid():
+            return
+        raw_nm = lyr.name().strip()
+        for sfx in ("_tt63", "_runght", "_dbr", "_hientrang", "_htr", "runght", "dbr"):
+            if raw_nm.lower().endswith(sfx):
+                raw_nm = raw_nm[: len(raw_nm) - len(sfx)]
+        clean_nm = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", raw_nm).replace("_", " ").replace("-", " ").strip().upper()
+        if clean_nm:
+            self.txt_tt63_xa.setText(clean_nm)
+
+        _sc_num, sc_lbl, total_ha, rule_txt = suggest_tt63_scale_by_area(lyr)
+        idx = self.cmb_tt63_scale.findText(sc_lbl)
+        if idx >= 0:
+            self.cmb_tt63_scale.setCurrentIndex(idx)
+        self.lbl_tt63_scale_rule.setText(f"✓ Quy mô lớp: <b>{total_ha:,.2f} ha</b> — {rule_txt}")
+
+    def _show_tt63_catalog_dialog(self):
+        rows_html = []
+        for sym, info in TT63_15_CATALOG.items():
+            rows_html.append(
+                f"<tr>"
+                f"<td style='padding:4px 8px; text-align:center; font-weight:bold;'>{info['num']}</td>"
+                f"<td style='padding:4px 8px; text-align:center; font-weight:bold; color:#1b5e20;'>{sym}</td>"
+                f"<td style='padding:4px 8px; background-color:{info['hex']}; border:1px solid #999; width:36px;'>&nbsp;</td>"
+                f"<td style='padding:4px 8px;'>{info['name']}</td>"
+                f"<td style='padding:4px 8px; color:#455a64;'>{info['criteria']}</td>"
+                f"</tr>"
+            )
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Phụ lục V - 15 Mã Trạng thái Rừng (Thông tư 63/2026/TT-BNNMT)")
+        dlg.resize(740, 500)
+        v = QVBoxLayout(dlg)
+        tb = QTextBrowser()
+        tb.setHtml(
+            "<h3 style='color:#1b5e20; margin-bottom:6px;'>PHỤ LỤC V: PHÂN CHIA 15 TRẠNG THÁI RỪNG (TT 63/2026/TT-BNNMT)</h3>"
+            "<table border='1' cellspacing='0' style='border-collapse:collapse; width:100%; font-family:Segoe UI, Arial; font-size:9pt;'>"
+            "<tr style='background:#1b5e20; color:white;'>"
+            "<th>Mã</th><th>Ký hiệu</th><th>Màu</th><th>Trạng thái rừng / diện tích chưa thành rừng</th><th>Tiêu chí</th></tr>"
+            + "".join(rows_html)
+            + "</table>"
+        )
+        v.addWidget(tb)
+        btn_c = QPushButton("Đóng")
+        btn_c.setStyleSheet(BUTTON_PRIMARY_STYLE)
+        btn_c.clicked.connect(dlg.accept)
+        v.addWidget(btn_c)
+        dlg.exec()
+
+    def _run_convert_layer_tt63(self):
+        lyr = self._get_layer_by_combo(self.cmb_tt63_layer)
+        if not lyr:
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp hiện trạng rừng nguồn!")
+            return
+        gpkg_out = ""
+        if self.chk_tt63_save_gpkg.isChecked():
+            gpkg_out, _ = QFileDialog.getSaveFileName(
+                self, "Lưu lớp chuẩn hóa TT 63/2026 (.gpkg)", f"{lyr.name()}_TT63.gpkg", "GeoPackage (*.gpkg)"
+            )
+            if not gpkg_out:
+                return
+        self.lbl_status.setText("⏳ Đang chuẩn hóa lớp sang 15 trạng thái Phụ lục V - TT 63/2026...")
+        QApplication.processEvents()
+        ok, msg, new_lyr = convert_layer_to_tt63(
+            lyr,
+            ma_tinh=self.txt_tt63_matinh.text(),
+            ma_xa=self.txt_tt63_maxa.text(),
+            year=self.spn_tt63_year.value(),
+            output_gpkg_path=gpkg_out,
+            gen_forest_code=self.chk_tt63_gen_qrcode.isChecked(),
+        )
+        if ok and new_lyr:
+            sc_txt = self.cmb_tt63_scale.currentText().replace("1 :", "").replace(",", "").strip()
+            sc_val = int(sc_txt) if sc_txt.isdigit() else 25000
+            apply_style_runght_tt63(new_lyr, scale_val=sc_val)
+            self._refresh_all_layer_combos()
+            idx = self.cmb_tt63_layer.findData(new_lyr.id())
+            if idx >= 0:
+                self.cmb_tt63_layer.setCurrentIndex(idx)
+            self.lbl_status.setText("<span style='color:#2e7d32; font-weight:bold;'>✓</span> Đã chuẩn hóa và tô màu 15 trạng thái TT 63/2026!")
+            QMessageBox.information(self, "Thành công", msg)
+        else:
+            QMessageBox.critical(self, "Lỗi", msg)
+
+    def _run_style_tt63_only(self):
+        lyr = self._get_layer_by_combo(self.cmb_tt63_layer)
+        if not lyr:
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp hiện trạng rừng!")
+            return
+        sc_txt = self.cmb_tt63_scale.currentText().replace("1 :", "").replace(",", "").strip()
+        sc_val = int(sc_txt) if sc_txt.isdigit() else 25000
+        apply_style_runght_tt63(lyr, scale_val=sc_val)
+        self.lbl_status.setText("<span style='color:#2e7d32; font-weight:bold;'>✓</span> Đã tô màu 15 trạng thái TT 63/2026!")
+        QMessageBox.information(
+            self,
+            "Thành công",
+            f"Đã áp dụng bộ màu & nhãn 15 trạng thái Phụ lục V - Thông tư 63/2026/TT-BNNMT cho lớp '{lyr.name()}' (tỷ lệ 1:{sc_val:,})!",
+        )
+
+    def _run_full_bientap_tt63(self):
+        lyr = self._get_layer_by_combo(self.cmb_tt63_layer)
+        if not lyr:
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp hiện trạng rừng nguồn!")
+            return
+
+        self.lbl_status.setText("⏳ Đang thực hiện Biên tập Bản đồ 1-Click theo Thông tư 63/2026/TT-BNNMT...")
+        QApplication.processEvents()
+
+        fnames_low = [f.name().lower() for f in lyr.fields()]
+        work_lyr = lyr
+        if self.chk_tt63_auto_convert.isChecked() and "ma_tt63" not in fnames_low:
+            ok_c, _msg_c, conv_lyr = convert_layer_to_tt63(
+                lyr,
+                ma_tinh=self.txt_tt63_matinh.text(),
+                ma_xa=self.txt_tt63_maxa.text(),
+                year=self.spn_tt63_year.value(),
+                gen_forest_code=self.chk_tt63_gen_qrcode.isChecked(),
+            )
+            if ok_c and conv_lyr:
+                work_lyr = conv_lyr
+                self._refresh_all_layer_combos()
+                idx = self.cmb_tt63_layer.findData(work_lyr.id())
+                if idx >= 0:
+                    self.cmb_tt63_layer.setCurrentIndex(idx)
+
+        sc_txt = self.cmb_tt63_scale.currentText().replace("1 :", "").replace(",", "").strip()
+        scale_val = int(sc_txt) if sc_txt.isdigit() else 25000
+        xa_name = self.txt_tt63_xa.text().strip() or "DON_VI"
+        tinh_name = self.txt_tt63_tinh.text().strip()
+        year = self.spn_tt63_year.value()
+        selected_only = self.chk_tt63_selected_only.isChecked() and work_lyr.selectedFeatureCount() > 0
+
+        try:
+            organize_project_layers(QgsProject.instance(), interactive=False)
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi sap xep lop TT63: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+
+        apply_style_runght_tt63(work_lyr, scale_val=scale_val)
+
+        layers_map = find_project_layers(QgsProject.instance())
+        layers_map["runght"] = work_lyr
+        create_tieu_khu_labels(work_lyr, QgsProject.instance(), scale_val=scale_val)
+        create_khoanh_labels(work_lyr, QgsProject.instance())
+        apply_style_boundaries_and_base(layers_map, scale_val=scale_val)
+        try:
+            optimize_layer_tree_order(QgsProject.instance())
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi toi uu cay lop TT63: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+
+        ps_raw63 = self.cmb_tt63_pagesize.currentText().strip()
+        page_size63 = "Auto" if "Tự động" in ps_raw63 else ps_raw63.split("(")[0].strip()
+
+        create_daklak_print_layout(
+            QgsProject.instance(),
+            xa_name,
+            year,
+            scale_val,
+            self.iface,
+            tinh_name=tinh_name,
+            target_layer=work_lyr,
+            selected_only=selected_only,
+            page_size=page_size63,
+            include_inset_map=True,
+            include_north_arrow=True,
+            tt63_mode=True,
+        )
+        self.lbl_status.setText("<span style='color:#2e7d32; font-weight:bold;'>✓</span> Hoàn tất biên tập bản đồ theo TT 63/2026/TT-BNNMT!")
+        QMessageBox.information(
+            self,
+            "Hoàn tất Biên tập TT 63/2026",
+            f"Đã biên tập hoàn chỉnh Bản đồ Hiện trạng Rừng theo Thông tư 63/2026/TT-BNNMT & TCVN 11565:2016!\n\n"
+            f"• Lớp sử dụng: {work_lyr.name()} (Hệ 15 mã Phụ lục V)\n"
+            f"• Đơn vị: {xa_name} ({tinh_name}) | Năm: {year}\n"
+            f"• Tỷ lệ bản đồ: 1 : {scale_val:,} (Hệ tọa độ VN-2000)",
+        )
+
+    def _run_export_tt63_stats(self):
+        lyr = self._get_layer_by_combo(self.cmb_tt63_layer)
+        if not lyr:
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp hiện trạng rừng!")
+            return
+        fpath, _ = QFileDialog.getSaveFileName(
+            self,
+            "Lưu Biểu thống kê Thông tư 63/2026/TT-BNNMT",
+            f"BieuThongKe_TT63_{lyr.name()}.xlsx",
+            "Excel Files (*.xlsx);;CSV UTF-8 (*.csv)",
+        )
+        if not fpath:
+            return
+        self.lbl_status.setText("⏳ Đang tổng hợp Biểu thống kê 15 trạng thái & độ che phủ theo TT 63/2026...")
+        QApplication.processEvents()
+        ok, msg = export_tt63_statistics(
+            lyr,
+            fpath,
+            natural_area_ha=self.spn_tt63_nat_area.value(),
+            selected_only=self.chk_tt63_selected_only.isChecked(),
+        )
+        if ok:
+            self.lbl_status.setText("<span style='color:#2e7d32; font-weight:bold;'>✓</span> Xuất biểu thống kê TT 63/2026 thành công!")
+            QMessageBox.information(self, "Thành công", msg)
+        else:
+            QMessageBox.critical(self, "Lỗi", msg)
+
     # --- TAB 5 EVENTS ---
     def _run_export_statistics(self):
         lyr = self._get_layer_by_combo(self.cmb_stat_layer)
         if not lyr:
-            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp hiện trạng rừng!")
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn một lớp Vector hợp lệ để xuất thống kê!")
             return
 
         if self.rb_stat_commune.isChecked():
@@ -4113,15 +5573,18 @@ class ThaiMapperDialog(QDialog):
             stat_type = "TK_KHOANH"
         elif self.rb_stat_owner.isChecked():
             stat_type = "BY_OWNER"
-        else:
+        elif self.rb_stat_owner_detail.isChecked():
             stat_type = "BY_OWNER_DETAIL"
+        else:
+            stat_type = "RAW_LIST"
 
-        owner_filter = self.cmb_stat_owner.currentText().strip()
+        filter_field = self.cmb_stat_filter_field.currentData() or None
+        filter_vals = list(self._stat_selected_vals) if filter_field else None
         selected_only = self.chk_stat_selected_only.isChecked()
 
         fpath, _ = QFileDialog.getSaveFileName(
             self, "Lưu bảng thống kê diện tích",
-            f"ThongKe_DienTich_{lyr.name()}.xlsx",
+            f"ThongKe_{lyr.name()}.xlsx",
             "Excel Files (*.xlsx);;CSV UTF-8 (*.csv)"
         )
         if fpath:
@@ -4131,8 +5594,9 @@ class ThaiMapperDialog(QDialog):
                 layer=lyr,
                 output_path=fpath,
                 stat_type=stat_type,
-                owner_filter=owner_filter,
-                selected_only=selected_only
+                selected_only=selected_only,
+                filter_field=filter_field,
+                filter_values=filter_vals,
             )
             if ok:
                 self.lbl_status.setText("<span style='color: #2e7d32; font-weight: bold;'>✓</span> Xuất thống kê diện tích thành công!")
@@ -4143,7 +5607,7 @@ class ThaiMapperDialog(QDialog):
     def _run_export_kml_kmz(self, is_kmz=True):
         lyr = self._get_layer_by_combo(self.cmb_kml_layer)
         if not lyr:
-            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp hiện trạng rừng!")
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn một lớp Vector hợp lệ để xuất KML/KMZ!")
             return
 
         if self.rb_kml_outline.isChecked():
@@ -4163,7 +5627,8 @@ class ThaiMapperDialog(QDialog):
         else:
             outline_color = "LDLR"
 
-        owner_filter = self.cmb_kml_owner.currentText().strip()
+        filter_field = self.cmb_kml_filter_field.currentData() or None
+        filter_vals = list(self._kml_selected_vals) if filter_field else None
         selected_only = self.chk_kml_selected_only.isChecked()
         include_owner = self.chk_kml_include_owner.isChecked()
 
@@ -4182,10 +5647,11 @@ class ThaiMapperDialog(QDialog):
                 layer=lyr,
                 output_path=fpath,
                 style_mode=style_mode,
-                owner_filter=owner_filter,
                 selected_only=selected_only,
                 outline_color=outline_color,
-                include_owner_in_name=include_owner
+                include_owner_in_name=include_owner,
+                filter_field=filter_field,
+                filter_values=filter_vals,
             )
             if ok:
                 self.lbl_status.setText(f"<span style='color: #2e7d32; font-weight: bold;'>✓</span> Xuất file {ext.upper()} thành công!")

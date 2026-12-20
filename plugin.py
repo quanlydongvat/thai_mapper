@@ -5,7 +5,10 @@ Quản lý vòng đời plugin: nạp thanh công cụ, menu, và khởi chạy 
 """
 
 import os
-from qgis.core import QgsMessageLog, Qgis, QgsNetworkAccessManager
+import shutil
+import tempfile
+import zipfile
+from qgis.core import QgsMessageLog, Qgis, QgsNetworkAccessManager, QgsSettings
 from qgis.PyQt.QtCore import QTimer, QUrl
 from qgis.PyQt.QtWidgets import QMessageBox, QPushButton
 from qgis.PyQt.QtGui import QAction, QIcon, QDesktopServices
@@ -50,6 +53,15 @@ class ThaiMapper:
             "https://raw.githubusercontent.com/quanlydongvat/thai_mapper/main/metadata.txt",
         ]
         self._update_url_idx = 0
+        self._zip_urls = [
+            "https://raw.githubusercontent.com/quanlydongvat/thai_mapper/main/thai_mapper.zip",
+            "https://raw.githubusercontent.com/quanlydongvat/thai_mapper/main/thai_mapper/thai_mapper.zip",
+        ]
+        self._zip_url_idx = 0
+        self._pending_local_ver = ""
+        self._pending_remote_ver = ""
+        self._repo_name = "Thai Mapper Updates"
+        self._repo_xml_url = "https://raw.githubusercontent.com/quanlydongvat/thai_mapper/main/plugins.xml"
 
     def initGui(self):
         """Khởi tạo giao diện: Action trên thanh công cụ và Menu Plugins."""
@@ -97,7 +109,8 @@ class ThaiMapper:
         except Exception as err:
             QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
 
-        # 5. Tự động kiểm tra bản cập nhật mới sau khi QGIS khởi động xong (bất đồng bộ)
+        # 5. Tự động đăng ký kho cập nhật 'Thai Mapper Updates' và kiểm tra/tải sẵn bản mới khi khởi động QGIS
+        self._register_update_repository()
         QTimer.singleShot(4000, self._check_for_updates_async)
 
     def unload(self):
@@ -127,13 +140,14 @@ class ThaiMapper:
         """Mở hộp thoại biên tập (tự động nạp lại các mô-đun để luôn cập nhật mã mới nhất)."""
         import importlib
         from . import gui_theme, dialog
-        from .core import constants, converter, topology_checker, topology_fixer, styler, labeler, layout_builder, exporter, layer_organizer
+        from .core import constants, converter, topology_checker, topology_fixer, styler, labeler, layout_builder, exporter, layer_organizer, tt63_mapper
         importlib.reload(gui_theme)
         importlib.reload(constants)
         importlib.reload(converter)
         importlib.reload(topology_checker)
         importlib.reload(topology_fixer)
         importlib.reload(styler)
+        importlib.reload(tt63_mapper)
         importlib.reload(labeler)
         importlib.reload(layout_builder)
         importlib.reload(exporter)
@@ -157,6 +171,18 @@ class ThaiMapper:
                 "Thai Mapper - Lỗi nạp Style",
                 msg
             )
+
+    def _register_update_repository(self):
+        """Tự động đăng ký kho chứa cập nhật 'Thai Mapper Updates' vào QGIS Plugin Manager."""
+        try:
+            settings = QgsSettings()
+            settings.beginGroup("app/plugin_repositories")
+            settings.setValue(f"{self._repo_name}/url", self._repo_xml_url)
+            settings.setValue(f"{self._repo_name}/enabled", True)
+            settings.setValue(f"{self._repo_name}/authcfg", "")
+            settings.endGroup()
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi dang ky repo cap nhat: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
 
     def _get_local_version(self):
         """Đọc phiên bản hiện tại từ metadata.txt cục bộ."""
@@ -211,9 +237,100 @@ class ThaiMapper:
             remote_ver = _parse_version_from_text(remote_text)
             local_ver = self._get_local_version()
             if remote_ver and local_ver and _version_tuple(remote_ver) > _version_tuple(local_ver):
-                self._show_update_notification(local_ver, remote_ver)
+                self._pending_local_ver = local_ver
+                self._pending_remote_ver = remote_ver
+                self._zip_url_idx = 0
+                self._download_update_zip_async()
         except Exception as err:
             QgsMessageLog.logMessage(f"Bo qua loi phan tich phien ban: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+
+    def _download_update_zip_async(self):
+        """Tải ngầm gói cập nhật thai_mapper.zip từ GitHub để cài sẵn."""
+        if self._zip_url_idx >= len(self._zip_urls):
+            self._show_update_notification(self._pending_local_ver, self._pending_remote_ver)
+            return
+        try:
+            url = QUrl(self._zip_urls[self._zip_url_idx])
+            req = QNetworkRequest(url)
+            if hasattr(QNetworkRequest, "Attribute") and hasattr(QNetworkRequest.Attribute, "RedirectPolicyAttribute"):
+                req.setAttribute(
+                    QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                    QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy,
+                )
+            self._update_reply = QgsNetworkAccessManager.instance().get(req)
+            self._update_reply.finished.connect(self._on_zip_reply)
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi tai goi cap nhat: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            self._show_update_notification(self._pending_local_ver, self._pending_remote_ver)
+
+    def _on_zip_reply(self):
+        """Giải nén an toàn gói cập nhật đã tải và thông báo khởi động lại QGIS."""
+        reply = self._update_reply
+        self._update_reply = None
+        if reply is None:
+            return
+        try:
+            err_code = reply.error()
+            raw_bytes = bytes(reply.readAll()) if err_code == QNetworkReply.NetworkError.NoError else b""
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi doc file zip cap nhat: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            reply.deleteLater()
+            self._show_update_notification(self._pending_local_ver, self._pending_remote_ver)
+            return
+        reply.deleteLater()
+
+        if err_code != QNetworkReply.NetworkError.NoError or not raw_bytes:
+            self._zip_url_idx += 1
+            self._download_update_zip_async()
+            return
+
+        if self._apply_downloaded_zip(raw_bytes):
+            self._show_preloaded_restart_notification(self._pending_local_ver, self._pending_remote_ver)
+        else:
+            self._show_update_notification(self._pending_local_ver, self._pending_remote_ver)
+
+    def _apply_downloaded_zip(self, raw_bytes):
+        """Kiểm tra an toàn và giải nén đè bản cập nhật vào thư mục plugin hiện tại."""
+        tmp_dir = tempfile.mkdtemp(prefix="thai_mapper_upd_")
+        try:
+            zip_path = os.path.join(tmp_dir, "thai_mapper_update.zip")
+            with open(zip_path, "wb") as f:
+                f.write(raw_bytes)
+
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                names = zf.namelist()
+                if "thai_mapper/__init__.py" not in names or "thai_mapper/metadata.txt" not in names:
+                    return False
+                for member in names:
+                    norm = member.replace("\\", "/")
+                    if norm.startswith("/") or ".." in norm.split("/"):
+                        return False
+                extract_dir = os.path.join(tmp_dir, "extracted")
+                zf.extractall(extract_dir)
+
+            new_plugin_src = os.path.join(extract_dir, "thai_mapper")
+            if not os.path.isdir(new_plugin_src):
+                return False
+            shutil.copytree(new_plugin_src, self.plugin_dir, dirs_exist_ok=True)
+            return True
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Khong the ap dung ban cap nhat tu dong: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            return False
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def _show_preloaded_restart_notification(self, local_ver, remote_ver):
+        """Hiển thị thanh thông báo xanh khi bản cập nhật đã được tải sẵn thành công."""
+        try:
+            msg_bar = self.iface.messageBar()
+            msg_bar.pushMessage(
+                "Thai Mapper",
+                f"Thai Mapper đã tải sẵn bản cập nhật: v{local_ver} → v{remote_ver}. Khởi động lại QGIS để áp dụng!",
+                Qgis.MessageLevel.Success,
+                0,
+            )
+        except Exception as err:
+            QgsMessageLog.logMessage(f"Bo qua loi hien thi thong bao thanh cong: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
 
     def _show_update_notification(self, local_ver, remote_ver):
         """Hiển thị thông báo nổi bật trên QGIS MessageBar kèm nút mở cập nhật."""

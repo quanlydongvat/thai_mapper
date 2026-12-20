@@ -525,7 +525,7 @@ class ForestHeaderBanner(QFrame):
         p.setFont(title_font)
         p.drawText(80, 32, "THAI MAPPER")
 
-        # Huy hiệu PRO v3.2.4
+        # Huy hiệu PRO v3.4.0
         pro_rect_x = 222
         pro_rect_y = 17
         p.setBrush(QColor(255, 255, 255, 45))
@@ -534,7 +534,7 @@ class ForestHeaderBanner(QFrame):
 
         p.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
         p.setPen(QColor("#e8f5e9"))
-        p.drawText(pro_rect_x + 8, pro_rect_y + 14, "PRO v3.2.4")
+        p.drawText(pro_rect_x + 8, pro_rect_y + 14, "PRO v3.4.0")
 
         # Phụ đề 1: Chức năng cốt lõi
         sub1_font = QFont("Segoe UI", 9)
@@ -547,7 +547,7 @@ class ForestHeaderBanner(QFrame):
         sub2_font = QFont("Segoe UI", 8)
         p.setFont(sub2_font)
         p.setPen(QColor("#a5d6a7"))
-        p.drawText(80, 64, "Áp dụng: TT 16/2025/TT-BNNMT | TCVN 11565:2016 | VN-2000")
+        p.drawText(80, 64, "Áp dụng: TT 63/2026/TT-BNNMT | TT 16/2025 | TCVN 11565:2016 | VN-2000")
 
         # 12. Huy hiệu Cân đối Bên phải (Glassmorphism Tag)
         badge_h = 32
