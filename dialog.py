@@ -78,7 +78,8 @@ from .core.labeler import (
     create_tieu_khu_labels,
     create_khoanh_labels,
     create_parcel_labels,
-    create_tk_kh_labels
+    create_tk_kh_labels,
+    find_best_tk_kh_source_layer
 )
 from .core.layout_builder import (
     create_daklak_print_layout,
@@ -404,21 +405,34 @@ class ParcelLabelConfigDialog(QDialog):
         point_layers = []
 
         default_src_idx = -1
+        default_src_score = -1
         for lyr in all_layers:
             if not lyr.isValid() or not lyr.isSpatial():
                 continue
             geom_type = lyr.geometryType()
             if geom_type == 2 or lyr.wkbType() in (QgsWkbTypes.Type.Polygon, QgsWkbTypes.Type.MultiPolygon, QgsWkbTypes.GeometryType.PolygonGeometry):
                 poly_layers.append(lyr)
-                if default_src_idx < 0:
-                    lname = lyr.name().lower()
-                    if '_runght' in lname or 'runght' in lname or 'dbr' in lname:
-                        default_src_idx = len(poly_layers) - 1
+                lname = lyr.name().lower()
+                if any(tok in lname for tok in ('nhan_tieukhu', 'nhan_khoanh', 'nhan_lo', 'vung_vipham', '_dh2', '_tv')):
+                    score = -1
+                elif any(tok in lname for tok in ('_tkkl', 'tkkl', 'tk_khoanh', 'khoanh_lo', 'tieu_khu', 'tieukhu', 'rgln')):
+                    score = 100
+                elif '_runght' in lname or 'runght' in lname or 'dbr' in lname:
+                    score = 50
+                else:
+                    score = 0
+                if score > default_src_score and score > 0:
+                    default_src_score = score
+                    default_src_idx = len(poly_layers) - 1
             elif geom_type == 0 or lyr.wkbType() in (QgsWkbTypes.Type.Point, QgsWkbTypes.Type.MultiPoint, QgsWkbTypes.GeometryType.PointGeometry):
                 point_layers.append(lyr)
 
         for lyr in poly_layers:
             self.cmb_src.addItem(f"{lyr.name()} ({lyr.featureCount()} đối tượng)", lyr)
+
+        for lyr in point_layers:
+            if 'tenlo' in lyr.name().lower():
+                self.cmb_src.addItem(f"{lyr.name()} [Nhãn Lô MapInfo]", lyr)
 
         if default_src_idx >= 0:
             self.cmb_src.setCurrentIndex(default_src_idx)
@@ -569,20 +583,20 @@ class TkKhLabelConfigDialog(QDialog):
         h_l = QVBoxLayout(card)
         h_l.setContentsMargins(0, 0, 0, 0)
         h_l.setSpacing(4)
-        t_lbl = QLabel("<b>🏷️ TÙY CHỌN TẠO NHÃN TIỂU KHU & KHOẢNH (TCVN 11565:2016)</b>")
+        t_lbl = QLabel("<b>🏷️ TÙY CHỌN TẠO NHÃN TIỂU KHU &amp; KHOẢNH (TCVN 11565:2016)</b>")
         t_lbl.setStyleSheet("color: #1b5e20; font-size: 11pt;")
         h_l.addWidget(t_lbl)
         sub_lbl = QLabel(
-            "Tự động tính toán điểm đặt nhãn tại lô có diện tích đại diện lớn nhất trong từng Tiểu khu và Khoảnh. "
-            "Tự động dịch tâm góc 45° (Đông Bắc) chống đè chữ và căn chỉnh kích thước biểu tượng, cỡ font chuẩn xác theo tỷ lệ bản đồ."
+            "Ưu tiên lấy nhãn từ lớp Tiểu khu – Khoảnh (_lntext dạng Điểm hoặc _tkkl dạng Vùng/Đường). "
+            "Nếu dùng lớp vùng, tự động đặt nhãn tại lô đại diện lớn nhất và dịch tâm góc 45° chống đè chữ."
         )
         sub_lbl.setWordWrap(True)
         sub_lbl.setStyleSheet("color: #37474f; font-size: 9pt;")
         h_l.addWidget(sub_lbl)
         layout.addWidget(card)
 
-        # 2. Chọn lớp Hiện trạng rừng nguồn
-        grp_src = QGroupBox("1. Chọn lớp Hiện trạng rừng nguồn (Polygon)")
+        # 2. Chọn lớp Tiểu khu / Khoảnh nguồn
+        grp_src = QGroupBox("1. Chọn lớp Tiểu khu / Khoảnh nguồn (Ưu tiên _tkkl / _lntext)")
         grp_src.setStyleSheet("QGroupBox { font-weight: bold; color: #1b5e20; }")
         l_src = QHBoxLayout(grp_src)
         l_src.setContentsMargins(10, 10, 10, 10)
@@ -590,6 +604,12 @@ class TkKhLabelConfigDialog(QDialog):
         self.cmb_src = QComboBox()
         self.cmb_src.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         l_src.addWidget(self.cmb_src, 1)
+
+        btn_browse_lntext = QPushButton("📂 Chọn file _lntext...")
+        btn_browse_lntext.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_browse_lntext.setToolTip("Nạp trực tiếp tệp MapInfo *_lntext.TAB/.gpkg/.shp từ ổ đĩa")
+        btn_browse_lntext.clicked.connect(self._browse_lntext_file)
+        l_src.addWidget(btn_browse_lntext)
 
         btn_refresh = QPushButton("Làm mới")
         btn_refresh.setStyleSheet(BUTTON_SECONDARY_STYLE)
@@ -624,7 +644,7 @@ class TkKhLabelConfigDialog(QDialog):
         layout.addWidget(grp_scale)
 
         # 4. Tùy chọn chi tiết ký hiệu & cỡ chữ
-        grp_cfg = QGroupBox("3. Cấu hình Ký hiệu Đồ họa & Cỡ Font (TCVN 11565)")
+        grp_cfg = QGroupBox("3. Cấu hình Ký hiệu Đồ họa && Cỡ Font (TCVN 11565)")
         grp_cfg.setStyleSheet("QGroupBox { font-weight: bold; color: #37474f; }")
         l_cfg = QHBoxLayout(grp_cfg)
         l_cfg.setContentsMargins(10, 10, 10, 10)
@@ -707,7 +727,7 @@ class TkKhLabelConfigDialog(QDialog):
         # 5. Buttons footer
         h_btn = QHBoxLayout()
         h_btn.setSpacing(10)
-        self.btn_create = QPushButton("🏷️ Bắt đầu Tạo Nhãn Tiểu khu & Khoảnh")
+        self.btn_create = QPushButton("🏷️ Bắt đầu Tạo Nhãn Tiểu khu && Khoảnh")
         self.btn_create.setStyleSheet(BUTTON_HERO_STYLE)
         self.btn_create.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_create.clicked.connect(self._run_create)
@@ -723,17 +743,76 @@ class TkKhLabelConfigDialog(QDialog):
     def _populate_layers(self):
         self.cmb_src.clear()
         prj = QgsProject.instance()
-        found_target = None
+        excluded_tokens = (
+            'nhan_tieukhu', 'nhan_khoanh', 'nhan_lo', 'dinh_vipham', 'vung_vipham',
+            '_dh1', '_dh2', '_tv1', '_tv2', '_gth', '_bo', '_rghcl', '_hctext', '_dhtext'
+        )
+        geom_tags = {
+            QgsWkbTypes.GeometryType.PointGeometry: "[Điểm]",
+            QgsWkbTypes.GeometryType.LineGeometry: "[Đường]",
+            QgsWkbTypes.GeometryType.PolygonGeometry: "[Vùng]",
+        }
         for lyr in prj.mapLayers().values():
-            if lyr.type() == QgsVectorLayer.LayerType.VectorLayer and lyr.geometryType() == QgsWkbTypes.GeometryType.PolygonGeometry:
-                self.cmb_src.addItem(lyr.name(), lyr)
-                if '_runght' in lyr.name().lower() or 'runght' in lyr.name().lower():
-                    found_target = lyr
+            if not isinstance(lyr, QgsVectorLayer) or not lyr.isValid() or not lyr.isSpatial():
+                continue
+            gtype = lyr.geometryType()
+            if gtype not in geom_tags:
+                continue
+            lname = lyr.name().lower()
+            if any(tok in lname for tok in excluded_tokens):
+                continue
+            self.cmb_src.addItem(f"{lyr.name()} {geom_tags[gtype]}", lyr)
 
-        if found_target:
-            idx = self.cmb_src.findData(found_target)
+        best_lyr = find_best_tk_kh_source_layer(prj)
+        if best_lyr is not None:
+            idx = self.cmb_src.findData(best_lyr)
             if idx >= 0:
                 self.cmb_src.setCurrentIndex(idx)
+
+    def _browse_lntext_file(self):
+        """Mở hộp thoại chọn trực tiếp tệp *_lntext (.tab/.gpkg/.shp) từ ổ đĩa và nạp vào dự án."""
+        start_dir = ""
+        cur_lyr = self.cmb_src.currentData()
+        if cur_lyr and isinstance(cur_lyr, QgsVectorLayer):
+            src_p = cur_lyr.source().split("|")[0]
+            if src_p and os.path.exists(os.path.dirname(src_p)):
+                start_dir = os.path.dirname(src_p)
+
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Chọn tệp nhãn Tiểu khu / Khoảnh (*_lntext)",
+            start_dir,
+            "MapInfo TAB / Vector (*.tab *.TAB *.gpkg *.shp);;Tất cả tệp (*.*)"
+        )
+        if not file_path:
+            return
+
+        prj = QgsProject.instance()
+        norm_target = os.path.normcase(os.path.abspath(file_path))
+        existing_lyr = None
+        for lyr in prj.mapLayers().values():
+            if not isinstance(lyr, QgsVectorLayer):
+                continue
+            lyr_p = lyr.source().split("|")[0]
+            if lyr_p and os.path.normcase(os.path.abspath(lyr_p)) == norm_target:
+                existing_lyr = lyr
+                break
+
+        if existing_lyr is None:
+            base_name = os.path.splitext(os.path.basename(file_path))[0]
+            new_lyr = QgsVectorLayer(file_path, base_name, "ogr")
+            if not new_lyr.isValid():
+                QMessageBox.warning(self, "Lỗi mở tệp", f"Không thể mở tệp dữ liệu:\n{file_path}")
+                return
+            prj.addMapLayer(new_lyr)
+            target_lyr = new_lyr
+        else:
+            target_lyr = existing_lyr
+
+        self._populate_layers()
+        idx = self.cmb_src.findData(target_lyr)
+        if idx >= 0:
+            self.cmb_src.setCurrentIndex(idx)
 
     def _on_scale_changed(self):
         scale_txt = self.cmb_scale.currentText().replace("1 :", "").replace("1:", "").replace(",", "").replace(".", "").strip()
@@ -766,7 +845,7 @@ class TkKhLabelConfigDialog(QDialog):
     def _run_create(self):
         src_layer = self.cmb_src.currentData()
         if not src_layer or not src_layer.isValid():
-            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp Hiện trạng rừng nguồn hợp lệ!")
+            QMessageBox.warning(self, "Cảnh báo", "Vui lòng chọn lớp Tiểu khu / Khoảnh nguồn hợp lệ!")
             return
 
         if not self.chk_create_tk.isChecked() and not self.chk_create_kh.isChecked():
@@ -805,20 +884,31 @@ class TkKhLabelConfigDialog(QDialog):
                 created.append(f"- Lớp nhãn Khoảnh ('Nhan_Khoanh'): {res['kh'].featureCount()} đối tượng")
 
             if created:
+                src_note = ""
+                if res.get('source_used'):
+                    src_note = f"\n(Tự động trích xuất từ lớp điểm đi kèm: '{res['source_used']}')"
                 QMessageBox.information(
                     self,
                     "Tạo nhãn thành công",
                     f"Đã tạo thành công nhãn chuẩn TCVN 11565 theo tỷ lệ 1:{scale_val:,}:\n" + "\n".join(created) +
-                    "\n\n(Tiểu khu tự động dịch tâm né nhãn Khoảnh, ưu tiên hiển thị cao nhất)"
+                    src_note +
+                    "\n\n(Ưu tiên lớp Tiểu khu – Khoảnh, hiển thị rõ nét không bị đè chữ)"
                 )
                 self.accept()
+            elif res.get('hint'):
+                QMessageBox.warning(self, "Thông báo", res['hint'])
             else:
-                QMessageBox.warning(self, "Thông báo", "Không tạo được đối tượng nhãn nào. Vui lòng kiểm tra trường thuộc tính 'tk' và 'khoanh' trong lớp nguồn!")
+                QMessageBox.warning(
+                    self,
+                    "Thông báo",
+                    "Không tạo được đối tượng nhãn nào. Vui lòng kiểm tra lớp *_lntext (có trường Ten/Ma/so_hieu) "
+                    "hoặc các trường 'tk', 'khoanh' trong lớp nguồn!"
+                )
         except Exception as e:
             QMessageBox.critical(self, "Lỗi ngoại lệ", f"Đã xảy ra lỗi trong quá trình tạo nhãn:\n{str(e)}")
         finally:
             self.btn_create.setEnabled(True)
-            self.btn_create.setText("🏷️ Bắt đầu Tạo Nhãn Tiểu khu & Khoảnh")
+            self.btn_create.setText("🏷️ Bắt đầu Tạo Nhãn Tiểu khu && Khoảnh")
 
 
 class BatchConvertGpkgDialog(QDialog):
@@ -5036,8 +5126,9 @@ class ThaiMapperDialog(QDialog):
 
         # 2 & 3. Tạo nhãn tiểu khu & khoảnh + chuẩn hóa đường ranh & nền
         if step_lbl:
-            create_tieu_khu_labels(runght_lyr, QgsProject.instance(), scale_val=scale_val)
-            create_khoanh_labels(runght_lyr, QgsProject.instance())
+            tk_kh_src = find_best_tk_kh_source_layer(QgsProject.instance(), fallback_layer=runght_lyr)
+            create_tieu_khu_labels(tk_kh_src, QgsProject.instance(), scale_val=scale_val)
+            create_khoanh_labels(tk_kh_src, QgsProject.instance(), scale_val=scale_val)
             apply_style_boundaries_and_base(layers_map, scale_val=scale_val)
             try:
                 optimize_layer_tree_order(QgsProject.instance())
@@ -5190,6 +5281,11 @@ class ThaiMapperDialog(QDialog):
     def _report_independent_style_result(self, styled, label_short, ok_detail, missing_msg):
         """Hiển thị kết quả chuẩn hóa độc lập cho từng nhóm lớp TCVN 11565."""
         if styled:
+            try:
+                if self.iface and self.iface.mapCanvas():
+                    self.iface.mapCanvas().refresh()
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
             self.lbl_status.setText(
                 f"<span style='color: #2e7d32; font-weight: bold;'>✓</span> Đã chuẩn hóa {len(styled)} lớp {label_short}!"
             )
@@ -5636,8 +5732,9 @@ class ThaiMapperDialog(QDialog):
 
         layers_map = find_project_layers(QgsProject.instance())
         layers_map["runght"] = work_lyr
-        create_tieu_khu_labels(work_lyr, QgsProject.instance(), scale_val=scale_val)
-        create_khoanh_labels(work_lyr, QgsProject.instance())
+        tk_kh_src = find_best_tk_kh_source_layer(QgsProject.instance(), fallback_layer=work_lyr)
+        create_tieu_khu_labels(tk_kh_src, QgsProject.instance(), scale_val=scale_val)
+        create_khoanh_labels(tk_kh_src, QgsProject.instance(), scale_val=scale_val)
         apply_style_boundaries_and_base(layers_map, scale_val=scale_val)
         try:
             optimize_layer_tree_order(QgsProject.instance())

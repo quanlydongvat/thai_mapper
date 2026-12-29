@@ -3,7 +3,7 @@ name=Thai Mapper
 qgisMinimumVersion=3.30
 supportsQt6=True
 description=Forestry status map editing & topology toolkit for QGIS (Vietnam TT 16/2025, TT 63/2026 & TCVN 11565:2016).
-version=3.5.0
+version=3.5.1
 author=Y Thái Niê
 email=ythainie.mt09@gmail.com
 about=Forestry GIS toolkit for Vietnam (TT 16/2025/TT-BNNMT, TT 63/2026/TT-BNNMT & TCVN 11565:2016). Cong cu bien tap ban do hien trang rung & theo doi dien bien rung tren QGIS: Chuan hoa GPKG & Font Unicode, Sua loi Topology 11 nhom (quet hang loat, Ctrl+Z, Excel), Bien tap ban do xa khung chuan, Trich luc vi pham va Thong ke thuc dia.
@@ -20,7 +20,7 @@ changelog=
  - Non-modal plugin and Multi-Region Atlas windows (show() with minimize/maximize buttons) allowing simultaneous interaction with the QGIS map canvas.
  - Redesigned modern UI with Sticky Action Bars and flat sub-tabs across Tabs 1, 3, 4, and 5 (zero hidden buttons on laptop screens), plus responsive Topology scan progress bar and Cancel button.
  - Print Layout improvements: strictly centered titles across all 7 layouts, locked single-item outer frame below the map (fixes C pan tool), compact single-row "Vị trí biến động" legend with crisp cell white fill, tighter map-to-frame spacing, and fixed _smart_tcvn3_to_unicode false positives.
- - Completed 100% Qt6 QMetaType.Type migration (0 Qt6 enum issues, 0 Bandit/Flake8 issues).
+ - Completed full Qt6 QMetaType.Type migration (0 Qt6 enum issues, 0 Bandit/Flake8 issues).
  3.4.0
  - Tab 2 Topology Suite Upgrade: 11 error groups (invalid geometry, multi-strategy overlaps & heavy-overlap merge, gaps without 300-feature limit + width threshold, missing T-junction vertices, redundant/collinear vertices preserving shared nodes, small polygons, slivers, duplicates with blank-field fill, multipart, interior holes, TT16/TT63 attribute validation).
  - Split Tab 2 into 3 sub-tabs: Auto Scan & Fix, Manual Fix (Ctrl+Z undoable), and Batch Scan & Excel/CSV Export.
