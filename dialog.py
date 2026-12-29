@@ -1828,8 +1828,17 @@ class ThaiMapperDialog(QDialog):
         self.current_errors = []
         self.batch_results = []
         self._selected_error_id = None
+        self._atlas_dialog = None
 
         self.setWindowTitle("Thai Mapper Plugin")
+        self.setModal(False)
+        self.setWindowModality(Qt.WindowModality.NonModal)
+        self.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
         _ico_p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png")
         if os.path.exists(_ico_p):
             self.setWindowIcon(QIcon(_ico_p))
@@ -1845,6 +1854,16 @@ class ThaiMapperDialog(QDialog):
             cb.setView(QListView())
         self._refresh_all_layer_combos()
 
+    def closeEvent(self, event):
+        """Đóng gọn cửa sổ Trích lục Đa vùng nếu đang mở kèm."""
+        if getattr(self, "_atlas_dialog", None) is not None:
+            try:
+                self._atlas_dialog.close()
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            self._atlas_dialog = None
+        super(ThaiMapperDialog, self).closeEvent(event)
+
     # ==========================================================================
     # KHỞI TẠO GIAO DIỆN (UI SETUP)
     # ==========================================================================
@@ -1859,6 +1878,82 @@ class ThaiMapperDialog(QDialog):
         scroll.setStyleSheet("background: transparent;")
         scroll.setWidget(widget)
         return scroll
+
+    def _create_modern_subtabs(self, obj_name, min_tab_w=175):
+        """Tạo QTabWidget con kiểu thẻ phẳng viền xanh lá, sắc nét, đồng nhất với Tab 2."""
+        sub = QTabWidget()
+        sub.setObjectName(obj_name)
+        bar = sub.tabBar()
+        sub_font = QFont("Segoe UI", 9)
+        sub_font.setBold(True)
+        bar.setFont(sub_font)
+        bar.setExpanding(False)
+        bar.setElideMode(Qt.TextElideMode.ElideNone)
+        bar.setUsesScrollButtons(False)
+        sub.setStyleSheet(
+            f"""
+            QTabWidget#{obj_name}::pane {{
+                background-color: #ffffff;
+                border: 1px solid #d7e6d8;
+                border-radius: 6px;
+                top: -1px;
+            }}
+            """
+        )
+        bar.setStyleSheet(
+            f"""
+            QTabBar::tab {{
+                background: #f4f7f5;
+                color: #37474f;
+                border: 1px solid #d7e6d8;
+                border-bottom: none;
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                border-bottom-left-radius: 0px;
+                border-bottom-right-radius: 0px;
+                min-height: 24px;
+                max-height: 30px;
+                min-width: {int(min_tab_w)}px;
+                padding: 4px 16px;
+                margin: 0px 4px 0px 0px;
+                font-family: "Segoe UI", Arial, sans-serif;
+                font-size: 9pt;
+                font-weight: 700;
+            }}
+            QTabBar::tab:selected {{
+                background: #ffffff;
+                color: #1b5e20;
+                border: 1px solid #a5d6a7;
+                border-top: 2.5px solid #2e7d32;
+                border-bottom: 1px solid #ffffff;
+            }}
+            QTabBar::tab:hover:!selected {{
+                background: #e8f5e9;
+                color: #1b5e20;
+                border: 1px solid #a5d6a7;
+                border-bottom: none;
+            }}
+            """
+        )
+        return sub
+
+    def _create_sticky_action_bar(self):
+        """Tạo thanh nút hành động ghim cố định ở đáy tab, luôn hiển thị không bao giờ bị ẩn."""
+        bar = QFrame()
+        bar.setStyleSheet(
+            """
+            QFrame {
+                background-color: #f4f9f4;
+                border-top: 1.5px solid #c8e6c9;
+                border-bottom-left-radius: 8px;
+                border-bottom-right-radius: 8px;
+            }
+            """
+        )
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(10, 7, 10, 7)
+        h.setSpacing(10)
+        return bar, h
 
     def _setup_ui(self):
         main_layout = QVBoxLayout(self)
@@ -1907,11 +2002,11 @@ class ThaiMapperDialog(QDialog):
 
         # Bố trí tên các Tab xuống 2 dòng để ngắn gọn, cân đối, không bao giờ bị tràn
         self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
-        self.tabs.addTab(self._wrap_in_scroll(self.tab1_converter), "1. Chuẩn hóa\ndữ liệu")
+        self.tabs.addTab(self.tab1_converter, "1. Chuẩn hóa\ndữ liệu")
         self.tabs.addTab(self._wrap_in_scroll(self.tab2_topology), "2. Sửa lỗi\nTopology")
-        self.tabs.addTab(self._wrap_in_scroll(self.tab3_layout), "3. Biên tập\nTT 16/2025")
-        self.tabs.addTab(self._wrap_in_scroll(self.tab_tt63), "4. Biên tập\nTT 63/2026")
-        self.tabs.addTab(self._wrap_in_scroll(self.tab4_trichluc), "5. Trích lục\nVi phạm")
+        self.tabs.addTab(self.tab3_layout, "3. Biên tập\nTT 16/2025")
+        self.tabs.addTab(self.tab_tt63, "4. Biên tập\nTT 63/2026")
+        self.tabs.addTab(self.tab4_trichluc, "5. Trích lục\nVi phạm")
         self.tabs.addTab(self._wrap_in_scroll(self.tab5_export), "6. Thống kê\nThực địa")
         self.tabs.addTab(self.tab6_help, "7. Hướng dẫn\nsử dụng")
 
@@ -1943,22 +2038,29 @@ class ThaiMapperDialog(QDialog):
     # ==========================================================================
 
     def _build_tab1_converter(self):
-        layout = QVBoxLayout(self.tab1_converter)
-        layout.setContentsMargins(14, 10, 14, 10)
-        layout.setSpacing(10)
+        outer = QVBoxLayout(self.tab1_converter)
+        outer.setContentsMargins(8, 6, 8, 6)
+        outer.setSpacing(6)
+
+        self.tab1_subtabs = self._create_modern_subtabs("tab1_subtabs", min_tab_w=220)
+
+        # ---- SUB-TAB 1: CHUYỂN ĐỔI GEOPACKAGE (VN-2000) ----
+        w_gpkg = QWidget()
+        layout_g = QVBoxLayout(w_gpkg)
+        layout_g.setContentsMargins(10, 10, 10, 10)
+        layout_g.setSpacing(10)
 
         # KHUNG 1: Chuyển sang GeoPackage VN-2000 Múi 3°
         grp_gpkg = QGroupBox("1. Chuyển đổi định dạng sang GeoPackage (VN-2000 Múi 3°)")
         l_gpkg = QVBoxLayout(grp_gpkg)
-        l_gpkg.setSpacing(8)
+        l_gpkg.setSpacing(10)
 
-        # Căn chỉnh các hàng bằng QGridLayout
         grid_gpkg = QGridLayout()
         grid_gpkg.setHorizontalSpacing(10)
         grid_gpkg.setVerticalSpacing(10)
 
         lbl_lyr = QLabel("Chọn lớp vector cần chuyển đổi:")
-        lbl_lyr.setFixedWidth(230)
+        lbl_lyr.setFixedWidth(220)
         lbl_lyr.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_gpkg.addWidget(lbl_lyr, 0, 0)
 
@@ -1975,7 +2077,7 @@ class ThaiMapperDialog(QDialog):
         grid_gpkg.addLayout(h_sel, 0, 1)
 
         lbl_prov = QLabel("Chọn Tỉnh / Kinh tuyến trục (múi 3°):")
-        lbl_prov.setFixedWidth(230)
+        lbl_prov.setFixedWidth(220)
         lbl_prov.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_gpkg.addWidget(lbl_prov, 1, 0)
 
@@ -1998,9 +2100,7 @@ class ThaiMapperDialog(QDialog):
                 background-color: #f1f8e9;
                 border: 1px solid #a5d6a7;
                 border-radius: 6px;
-                padding: 7px 14px;
-                margin-top: 2px;
-                margin-bottom: 2px;
+                padding: 8px 14px;
             }
         """)
         l_card = QHBoxLayout(card_crs)
@@ -2010,7 +2110,6 @@ class ThaiMapperDialog(QDialog):
         l_card.addWidget(self.lbl_cm_info)
         l_gpkg.addWidget(card_crs)
 
-        # Các nút chuyển sang GeoPackage: Đơn lớp & Hàng loạt cả thư mục
         h_gpkg_btns = QHBoxLayout()
         h_gpkg_btns.setSpacing(10)
 
@@ -2025,20 +2124,28 @@ class ThaiMapperDialog(QDialog):
         h_gpkg_btns.addWidget(btn_batch_gpkg, 1)
 
         l_gpkg.addLayout(h_gpkg_btns)
+        layout_g.addWidget(grp_gpkg)
+        layout_g.addStretch(1)
 
-        layout.addWidget(grp_gpkg)
+        self.tab1_subtabs.addTab(self._wrap_in_scroll(w_gpkg), "Chuyển đổi GeoPackage (VN-2000)")
+
+        # ---- SUB-TAB 2: ĐỔI FONT UNICODE & LÀM SẠCH THUỘC TÍNH ----
+        w_fc = QWidget()
+        layout_fc = QVBoxLayout(w_fc)
+        layout_fc.setContentsMargins(10, 8, 10, 8)
+        layout_fc.setSpacing(8)
 
         # KHUNG 2: Chuyển Font chữ thuộc tính sang Unicode chuẩn
-        grp_font = QGroupBox("2. Chuyển đổi Font chữ thuộc tính sang Unicode chuẩn")
+        grp_font = QGroupBox("1. Chuyển đổi Font chữ thuộc tính sang Unicode chuẩn")
         l_font = QVBoxLayout(grp_font)
-        l_font.setSpacing(8)
+        l_font.setSpacing(6)
 
         grid_font = QGridLayout()
         grid_font.setHorizontalSpacing(10)
-        grid_font.setVerticalSpacing(10)
+        grid_font.setVerticalSpacing(6)
 
         lbl_font_lyr = QLabel("Lớp vector cần đổi mã Font:")
-        lbl_font_lyr.setFixedWidth(230)
+        lbl_font_lyr.setFixedWidth(210)
         lbl_font_lyr.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_font.addWidget(lbl_font_lyr, 0, 0)
 
@@ -2047,12 +2154,12 @@ class ThaiMapperDialog(QDialog):
         grid_font.addWidget(self.cmb_font_layer, 0, 1)
 
         lbl_enc = QLabel("Bảng mã nguồn hiện tại:")
-        lbl_enc.setFixedWidth(230)
+        lbl_enc.setFixedWidth(210)
         lbl_enc.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_font.addWidget(lbl_enc, 1, 0)
 
         h_enc = QHBoxLayout()
-        h_enc.setSpacing(24)
+        h_enc.setSpacing(20)
         self.rb_tcvn3 = QRadioButton("TCVN3 (ABC / .VnTime)")
         self.rb_tcvn3.setChecked(True)
         self.rb_vni = QRadioButton("VNI-Windows")
@@ -2064,12 +2171,12 @@ class ThaiMapperDialog(QDialog):
         l_font.addLayout(grid_font)
 
         font_tip = QLabel("Quét tự động toàn bộ cột chuỗi (chủ rừng, địa danh...) và đổi sang Unicode chuẩn, xuất lớp mới '_unicode'.")
-        font_tip.setStyleSheet("color: #546e7a; font-size: 9pt; font-style: italic; margin-left: 2px;")
+        font_tip.setStyleSheet("color: #546e7a; font-size: 8.5pt; font-style: italic;")
         l_font.addWidget(font_tip)
 
         btn_run_font = QPushButton("Chuyển đổi sang Unicode chuẩn")
         btn_run_font.setStyleSheet(BUTTON_ACCENT_STYLE)
-        btn_run_font.setFixedWidth(340)
+        btn_run_font.setFixedWidth(300)
         btn_run_font.clicked.connect(self._run_convert_font_encoding)
         h_btn_font = QHBoxLayout()
         h_btn_font.addStretch(1)
@@ -2077,19 +2184,19 @@ class ThaiMapperDialog(QDialog):
         h_btn_font.addStretch(1)
         l_font.addLayout(h_btn_font)
 
-        layout.addWidget(grp_font)
+        layout_fc.addWidget(grp_font)
 
-        # KHUNG 3: Làm sạch dữ liệu thuộc tính (Cắt khoảng trắng, chuẩn hóa dtich)
-        grp_clean = QGroupBox("3. Làm sạch dữ liệu thuộc tính (Xóa khoảng trắng, chuẩn hóa 'dtich')")
+        # KHUNG 3: Làm sạch dữ liệu thuộc tính
+        grp_clean = QGroupBox("2. Làm sạch dữ liệu thuộc tính (Xóa khoảng trắng, chuẩn hóa 'dtich')")
         l_clean = QVBoxLayout(grp_clean)
-        l_clean.setSpacing(8)
+        l_clean.setSpacing(6)
 
         grid_clean = QGridLayout()
         grid_clean.setHorizontalSpacing(10)
-        grid_clean.setVerticalSpacing(10)
+        grid_clean.setVerticalSpacing(6)
 
         lbl_clean_lyr = QLabel("Lớp vector cần làm sạch:")
-        lbl_clean_lyr.setFixedWidth(230)
+        lbl_clean_lyr.setFixedWidth(210)
         lbl_clean_lyr.setStyleSheet("font-weight: 600; color: #37474f;")
         grid_clean.addWidget(lbl_clean_lyr, 0, 0)
 
@@ -2104,16 +2211,16 @@ class ThaiMapperDialog(QDialog):
         l_clean.addWidget(self.chk_clean_create_new)
 
         clean_tip = QLabel(
-            "• Tự động xóa khoảng trắng thừa ở hai đầu toàn bộ các cột dạng chuỗi (strip).<br/>"
-            "• <b>Tuyệt đối giữ nguyên chữ hoa/thường của cột mã LDLR</b> (ví dụ: 'txk', 'TXK', 'ns' để đồng bộ FRMS).<br/>"
-            "• Chuẩn hóa cột diện tích <b>dtich</b> sang số thực (Double), tự động tính từ diện tích đa giác nếu bị trống hoặc &le; 0."
+            "• Tự động xóa khoảng trắng thừa ở hai đầu toàn bộ cột chuỗi (strip); <b>giữ nguyên chữ hoa/thường mã LDLR</b>.<br/>"
+            "• Chuẩn hóa cột diện tích <b>dtich</b> sang số thực (Double), tự tính từ đa giác nếu trống hoặc &le; 0."
         )
-        clean_tip.setStyleSheet("color: #37474f; font-size: 8.5pt; line-height: 1.45; margin-left: 2px;")
+        clean_tip.setStyleSheet("color: #37474f; font-size: 8.5pt; line-height: 1.35;")
+        clean_tip.setWordWrap(True)
         l_clean.addWidget(clean_tip)
 
         btn_run_clean = QPushButton("Làm sạch thuộc tính (Xóa khoảng trắng, chuẩn hóa dtich)")
-        btn_run_clean.setStyleSheet(BUTTON_ACCENT_STYLE)
-        btn_run_clean.setFixedWidth(380)
+        btn_run_clean.setStyleSheet(BUTTON_PRIMARY_STYLE)
+        btn_run_clean.setMinimumWidth(420)
         btn_run_clean.clicked.connect(self._run_clean_attributes)
         h_btn_clean = QHBoxLayout()
         h_btn_clean.addStretch(1)
@@ -2121,8 +2228,11 @@ class ThaiMapperDialog(QDialog):
         h_btn_clean.addStretch(1)
         l_clean.addLayout(h_btn_clean)
 
-        layout.addWidget(grp_clean)
-        layout.addStretch()
+        layout_fc.addWidget(grp_clean)
+        layout_fc.addStretch(1)
+
+        self.tab1_subtabs.addTab(self._wrap_in_scroll(w_fc), "Đổi Font Unicode && Làm sạch")
+        outer.addWidget(self.tab1_subtabs, 1)
 
     # ==========================================================================
     # TAB 2: SỬA LỖI TOPOLOGY & ĐÁNH SỐ LÔ
@@ -2672,16 +2782,22 @@ class ThaiMapperDialog(QDialog):
     # ==========================================================================
 
     def _build_tab3_layout(self):
-        layout = QVBoxLayout(self.tab3_layout)
-        layout.setContentsMargins(14, 12, 18, 12)
-        layout.setSpacing(12)
+        outer = QVBoxLayout(self.tab3_layout)
+        outer.setContentsMargins(8, 6, 8, 6)
+        outer.setSpacing(6)
 
-        # KHUNG 1: Biên tập bản đồ lâm nghiệp
+        self.tab3_subtabs = self._create_modern_subtabs("tab3_subtabs", min_tab_w=210)
+
+        # ---- SUB-TAB 1: BIÊN TẬP BẢN ĐỒ (1-CLICK) ----
+        w_oneclick = QWidget()
+        layout = QVBoxLayout(w_oneclick)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
+
         grp_xa = QGroupBox("1. Biên tập Bản đồ Lâm nghiệp (Chuẩn Quốc gia TCVN 11565 và Thông tư 16/2025)")
         l_xa = QVBoxLayout(grp_xa)
-        l_xa.setSpacing(10)
+        l_xa.setSpacing(8)
 
-        # Hàng chọn lớp hiện trạng rừng nguồn (Tự động chọn sẵn, vẫn cho phép sửa)
         h_src_xa = QHBoxLayout()
         h_src_xa.setSpacing(8)
         lbl_src_xa = QLabel("Lớp rừng nguồn:")
@@ -2693,7 +2809,7 @@ class ThaiMapperDialog(QDialog):
         self.cmb_xa_layer.currentIndexChanged.connect(self._on_xa_layer_changed)
 
         btn_refresh_xa = QPushButton("🔄 Làm mới")
-        btn_refresh_xa.setFixedWidth(80)
+        btn_refresh_xa.setFixedWidth(84)
         btn_refresh_xa.setStyleSheet(BUTTON_SECONDARY_STYLE + " QPushButton { padding: 4px 4px; font-size: 8.5pt; }")
         btn_refresh_xa.setToolTip("Làm mới danh sách lớp từ dự án QGIS")
         btn_refresh_xa.clicked.connect(self._refresh_all_layer_combos)
@@ -2703,7 +2819,6 @@ class ThaiMapperDialog(QDialog):
         h_src_xa.addWidget(btn_refresh_xa)
         l_xa.addLayout(h_src_xa)
 
-        # Tùy chọn chỉ biên tập vùng đang chọn (Selected Features)
         h_scope = QHBoxLayout()
         h_scope.setSpacing(8)
         self.chk_selected_only = QCheckBox("Chỉ biên tập theo vùng đang chọn trên bản đồ (Selected Features)")
@@ -2721,7 +2836,7 @@ class ThaiMapperDialog(QDialog):
 
         grid_info = QGridLayout()
         grid_info.setHorizontalSpacing(14)
-        grid_info.setVerticalSpacing(8)
+        grid_info.setVerticalSpacing(7)
 
         lbl_xa = QLabel("Tên xã:")
         lbl_xa.setStyleSheet("font-weight: 600; color: #37474f;")
@@ -2764,7 +2879,6 @@ class ThaiMapperDialog(QDialog):
 
         l_xa.addLayout(grid_info)
 
-        # 4 ô tích chọn công đoạn (Mặc định tích sẵn tất cả để giữ nguyên 1-Click)
         grp_steps = QGroupBox("Các công đoạn thực hiện (Mặc định chạy đầy đủ 1-Click):")
         grp_steps.setStyleSheet("""
             QGroupBox {
@@ -2773,8 +2887,8 @@ class ThaiMapperDialog(QDialog):
                 color: #2e7d32;
                 border: 1px solid #c8e6c9;
                 border-radius: 6px;
-                margin-top: 6px;
-                padding-top: 10px;
+                margin-top: 4px;
+                padding-top: 8px;
                 background-color: #fafbf9;
             }
             QGroupBox::title {
@@ -2784,7 +2898,7 @@ class ThaiMapperDialog(QDialog):
             }
         """)
         grid_steps = QGridLayout(grp_steps)
-        grid_steps.setContentsMargins(12, 10, 12, 10)
+        grid_steps.setContentsMargins(12, 8, 12, 8)
         grid_steps.setHorizontalSpacing(16)
         grid_steps.setVerticalSpacing(6)
 
@@ -2806,31 +2920,47 @@ class ThaiMapperDialog(QDialog):
         grid_steps.addWidget(self.chk_step_layout, 1, 1)
         l_xa.addWidget(grp_steps)
 
-        # Hàng 2 nút hành động chính của Tab 3
-        h_run_btns = QHBoxLayout()
-        h_run_btns.setSpacing(10)
-
-        btn_run_bientap = QPushButton("Chạy Biên tập Bản đồ (1-Click Đầy đủ TCVN 11565)")
-        btn_run_bientap.setStyleSheet(BUTTON_HERO_STYLE)
-        btn_run_bientap.clicked.connect(self._run_full_bientap_xa)
-        h_run_btns.addWidget(btn_run_bientap, 3)
-
-        btn_atlas_multi = QPushButton("Trích lục và Tập bản đồ Đa vùng (Nhiều vùng / Khung di động)")
-        btn_atlas_multi.setStyleSheet(BUTTON_ACCENT_STYLE)
-        btn_atlas_multi.setToolTip("Trích lục nhiều bản đồ cùng lúc (1, 2.. N vùng theo Tiểu khu / Vùng chọn / Gom cụm) hoặc tạo 1 khung bản đồ linh hoạt để kéo di chuyển sang các khu vực khác.")
-        btn_atlas_multi.clicked.connect(self._open_multi_region_atlas_dialog)
-        h_run_btns.addWidget(btn_atlas_multi, 3)
-
-        l_xa.addLayout(h_run_btns)
-
         layout.addWidget(grp_xa)
 
-        # KHUNG 2: Các nút công cụ biên tập độc lập (Chạy riêng từng nhóm lớp TCVN 11565)
-        grp_tools = QGroupBox("2. Công cụ Biên tập và Ký hiệu Độc lập (TCVN 11565)")
-        l_tools = QVBoxLayout(grp_tools)
-        l_tools.setSpacing(6)
+        # Banner điều hướng nhanh sang Tab 5 (Trích lục Vi phạm)
+        card_nav = QFrame()
+        card_nav.setStyleSheet("""
+            QFrame {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #fffde7, stop:1 #fff8e1);
+                border: 1.5px dashed #fbc02d;
+                border-radius: 6px;
+                padding: 6px 12px;
+            }
+        """)
+        h_nav = QHBoxLayout(card_nav)
+        h_nav.setContentsMargins(4, 2, 4, 2)
+        lbl_nav = QLabel(
+            "<div style='line-height: 1.3;'>"
+            "<b style='font-size: 9pt; color: #1b5e20;'>Cần Trích lục Sơ đồ Lô Vi phạm hoặc Biến động rừng?</b> "
+            "<span style='color: #455a64; font-size: 8.5pt;'>Trích xuất nhanh các lô đang chọn, tự động tính DT và dựng sơ đồ.</span>"
+            "</div>"
+        )
+        lbl_nav.setWordWrap(True)
+        lbl_nav.setStyleSheet("border: none; background: transparent;")
+        btn_nav = QPushButton("Mở Tab Trích lục ➔")
+        btn_nav.setStyleSheet(BUTTON_ACCENT_STYLE)
+        btn_nav.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_nav.clicked.connect(lambda: self.tabs.setCurrentIndex(4))
+        h_nav.addWidget(lbl_nav, 1)
+        h_nav.addWidget(btn_nav)
+        layout.addWidget(card_nav)
+        layout.addStretch(1)
 
-        # Hàng 1: Hệ thống lớp & Bộ ký hiệu TCVN 11565
+        # ---- SUB-TAB 2: CÔNG CỤ ĐỘC LẬP (TCVN 11565) ----
+        w_tools = QWidget()
+        l_tw = QVBoxLayout(w_tools)
+        l_tw.setContentsMargins(10, 8, 10, 8)
+        l_tw.setSpacing(8)
+
+        grp_tools = QGroupBox("Công cụ Biên tập và Ký hiệu Độc lập theo từng nhóm lớp (TCVN 11565)")
+        l_tools = QVBoxLayout(grp_tools)
+        l_tools.setSpacing(8)
+
         h_t0 = QHBoxLayout()
         h_t0.setSpacing(10)
         btn_organize = QPushButton("Sắp xếp lớp chuẩn 11565 và Ẩn lớp dư (gom nhóm)")
@@ -2845,7 +2975,6 @@ class ThaiMapperDialog(QDialog):
         h_t0.addWidget(btn_import_style, 1)
         l_tools.addLayout(h_t0)
 
-        # Hàng 2: Hiện trạng Rừng & Nhãn lô
         h_t1 = QHBoxLayout()
         h_t1.setSpacing(10)
         btn_color = QPushButton("Tô màu Hiện trạng Rừng (_runght - 100% LDLR)")
@@ -2861,7 +2990,6 @@ class ThaiMapperDialog(QDialog):
         h_t1.addWidget(btn_parcel_labels, 1)
         l_tools.addLayout(h_t1)
 
-        # Hàng 3: Ranh Tiểu khu/Khoảnh & Nhãn Tiểu khu/Khoảnh
         h_t2 = QHBoxLayout()
         h_t2.setSpacing(10)
         btn_tkkl = QPushButton("Chuẩn hóa Ranh Tiểu khu / Khoảnh (_tkkl / _rgln)")
@@ -2877,7 +3005,6 @@ class ThaiMapperDialog(QDialog):
         h_t2.addWidget(btn_tk_kh, 1)
         l_tools.addLayout(h_t2)
 
-        # Hàng 4: Đường bo / Ranh giới HC & Giao thông / Ranh 3LR
         h_t3 = QHBoxLayout()
         h_t3.setSpacing(10)
         btn_bo_rg = QPushButton("Chuẩn hóa Đường bo và Ranh giới Xã (_bo / _rghcl)")
@@ -2893,7 +3020,6 @@ class ThaiMapperDialog(QDialog):
         h_t3.addWidget(btn_traffic_cnl, 1)
         l_tools.addLayout(h_t3)
 
-        # Hàng 5: Địa hình / Sông suối & Nhãn Địa danh / Điểm cao
         h_t4 = QHBoxLayout()
         h_t4.setSpacing(10)
         btn_base = QPushButton("Chuẩn hóa Địa hình và Sông suối (_dh1/2, _tv1/2)")
@@ -2909,111 +3035,108 @@ class ThaiMapperDialog(QDialog):
         h_t4.addWidget(btn_text_labels, 1)
         l_tools.addLayout(h_t4)
 
-        layout.addWidget(grp_tools)
+        l_tw.addWidget(grp_tools)
+        l_tw.addStretch(1)
 
-        # Banner điều hướng chuyển nhanh sang Tab 4 (Đồng nhất tông Vàng ấm - Xanh lá)
-        card_nav = QFrame()
-        card_nav.setStyleSheet("""
-            QFrame {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #fffde7, stop:1 #fff8e1);
-                border: 1.5px dashed #fbc02d;
-                border-radius: 6px;
-                padding: 8px 12px;
-            }
-        """)
-        h_nav = QHBoxLayout(card_nav)
-        lbl_nav = QLabel(
-            "<div style='line-height: 1.35;'>"
-            "<b style='font-size: 9.2pt; color: #1b5e20;'>Cần Trích lục Sơ đồ Lô Vi phạm hoặc Biến động rừng?</b><br/>"
-            "<span style='color: #455a64; font-size: 8.5pt;'>Chuyên biệt cho Quản lý bảo vệ rừng: Trích xuất nhanh các lô đang chọn, tự động tính DT, tọa độ tâm và dựng Print Layout chuyên nghiệp.</span>"
-            "</div>"
-        )
-        lbl_nav.setWordWrap(True)
-        lbl_nav.setStyleSheet("border: none; background: transparent;")
-        btn_nav = QPushButton("Mở Tab Trích lục Biến động và Vi phạm ➔")
-        btn_nav.setStyleSheet(BUTTON_ACCENT_STYLE)
-        btn_nav.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_nav.clicked.connect(lambda: self.tabs.setCurrentIndex(4))
-        h_nav.addWidget(lbl_nav, 1)
-        h_nav.addWidget(btn_nav)
-        layout.addWidget(card_nav)
-        layout.addStretch()
+        self.tab3_subtabs.addTab(self._wrap_in_scroll(w_oneclick), "Biên tập Bản đồ (1-Click)")
+        self.tab3_subtabs.addTab(self._wrap_in_scroll(w_tools), "Công cụ Độc lập (TCVN 11565)")
+        outer.addWidget(self.tab3_subtabs, 1)
+
+        # Thanh hành động ghim cố định phía dưới Tab 3 (luôn hiển thị)
+        sticky_bar3, h_s3 = self._create_sticky_action_bar()
+        btn_run_bientap = QPushButton("Chạy Biên tập Bản đồ (1-Click Đầy đủ TCVN 11565)")
+        btn_run_bientap.setStyleSheet(BUTTON_HERO_STYLE + " QPushButton { padding: 8px 12px; }")
+        btn_run_bientap.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_run_bientap.clicked.connect(self._run_full_bientap_xa)
+        h_s3.addWidget(btn_run_bientap, 3)
+
+        btn_atlas_multi = QPushButton("Trích lục và Tập bản đồ Đa vùng (Nhiều vùng / Khung di động)")
+        btn_atlas_multi.setStyleSheet(BUTTON_ACCENT_STYLE + " QPushButton { padding: 8px 12px; }")
+        btn_atlas_multi.setToolTip("Trích lục nhiều bản đồ cùng lúc (1, 2.. N vùng theo Tiểu khu / Vùng chọn / Gom cụm) hoặc tạo 1 khung bản đồ linh hoạt để kéo di chuyển sang các khu vực khác.")
+        btn_atlas_multi.clicked.connect(self._open_multi_region_atlas_dialog)
+        h_s3.addWidget(btn_atlas_multi, 3)
+        outer.addWidget(sticky_bar3)
 
     # ==========================================================================
     # TAB MỚI: BIÊN TẬP BẢN ĐỒ THEO THÔNG TƯ 63/2026/TT-BNNMT (15 TRẠNG THÁI)
     # ==========================================================================
 
     def _build_tab_tt63(self):
-        layout = QVBoxLayout(self.tab_tt63)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(10)
+        outer = QVBoxLayout(self.tab_tt63)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # Banner tóm tắt điểm mới cốt lõi của TT 63/2026/TT-BNNMT
+        w_body = QWidget()
+        layout = QVBoxLayout(w_body)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(6)
+
+        # Banner 1 dòng gọn kèm nút tra cứu 15 mã
         banner = QFrame()
         banner.setStyleSheet(
-            "QFrame { background-color: #e8f5e9; border: 1px solid #81c784; border-left: 5px solid #1b5e20; border-radius: 6px; padding: 6px 10px; }"
+            "QFrame { background-color: #e8f5e9; border: 1px solid #81c784; border-left: 4px solid #1b5e20; border-radius: 6px; padding: 3px 8px; }"
         )
-        b_lay = QVBoxLayout(banner)
+        b_lay = QHBoxLayout(banner)
         b_lay.setContentsMargins(4, 2, 4, 2)
+        b_lay.setSpacing(8)
         lbl_b = QLabel(
-            "<div style='line-height: 1.35; font-size: 8.7pt; color: #1b5e20;'>"
-            "<b>THÔNG TƯ 63/2026/TT-BNNMT (Hiệu lực 15/01/2027 - Thay thế TT 16/2025):</b> "
-            "Rút gọn bảng phân loại còn <b>15 Mã Trạng thái rừng (Phụ lục V)</b>: "
-            "<code>RGG, RGB, RGN, RNM, RNK, TNG, TNB, TNN, HG, RTC, RTM, RTK, DTR, DTTS, DTK</code>; "
-            "mô hình hành chính <b>2 cấp (Tỉnh - Xã)</b>; tỷ lệ bắt buộc theo quy mô diện tích (Điều 15) và định danh mã số rừng (Điều 16)."
-            "</div>"
+            "<span style='font-size: 8.5pt; color: #1b5e20;'>"
+            "<b>TT 63/2026/TT-BNNMT (Hiệu lực 15/01/2027):</b> 15 Mã trạng thái Phụ lục V · Hành chính 2 cấp (Tỉnh - Xã) · Định danh mã số lô rừng."
+            "</span>"
         )
         lbl_b.setWordWrap(True)
-        b_lay.addWidget(lbl_b)
+        lbl_b.setStyleSheet("border: none; background: transparent;")
+        b_lay.addWidget(lbl_b, 1)
+
+        btn_lookup63 = QPushButton("📋 Bảng 15 Mã Phụ lục V")
+        btn_lookup63.setStyleSheet(BUTTON_SECONDARY_STYLE + " QPushButton { padding: 3px 10px; font-size: 8.2pt; }")
+        btn_lookup63.clicked.connect(self._show_tt63_catalog_dialog)
+        b_lay.addWidget(btn_lookup63)
         layout.addWidget(banner)
 
-        # KHUNG 1: Chuyển đổi 55 mã cũ -> 15 mã TT 63/2026 & Cấp Mã số Lô rừng
-        grp_conv = QGroupBox("1. Chuẩn hóa Bảng mã sang 15 Trạng thái (Phụ lục V - TT 63/2026) và Định danh Mã số Lô rừng")
+        # KHUNG 1: Chuẩn hóa sang 15 mã TT 63/2026 & Cấp mã số lô rừng
+        grp_conv = QGroupBox("1. Chuẩn hóa Bảng mã sang 15 Trạng thái (Phụ lục V - TT 63/2026) và Định danh Mã số Lô")
         grp_conv.setStyleSheet("QGroupBox { font-weight: 700; color: #1b5e20; }")
         l_conv = QVBoxLayout(grp_conv)
-        l_conv.setSpacing(7)
+        l_conv.setContentsMargins(8, 6, 8, 6)
+        l_conv.setSpacing(5)
 
         h_lyr = QHBoxLayout()
         h_lyr.setSpacing(8)
         lbl_src = QLabel("Lớp rừng nguồn:")
-        lbl_src.setFixedWidth(115)
+        lbl_src.setFixedWidth(108)
         lbl_src.setStyleSheet("font-weight: 600; color: #37474f;")
         self.cmb_tt63_layer = QComboBox()
         self.cmb_tt63_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.cmb_tt63_layer.currentIndexChanged.connect(self._on_tt63_layer_changed)
 
         btn_ref63 = QPushButton("🔄 Làm mới")
-        btn_ref63.setFixedWidth(86)
-        btn_ref63.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_ref63.setFixedWidth(84)
+        btn_ref63.setStyleSheet(BUTTON_SECONDARY_STYLE + " QPushButton { padding: 3px 6px; font-size: 8.4pt; }")
         btn_ref63.clicked.connect(self._refresh_all_layer_combos)
-
-        btn_lookup63 = QPushButton("📋 Bảng 15 Mã Phụ lục V")
-        btn_lookup63.setStyleSheet(BUTTON_SECONDARY_STYLE)
-        btn_lookup63.clicked.connect(self._show_tt63_catalog_dialog)
 
         h_lyr.addWidget(lbl_src)
         h_lyr.addWidget(self.cmb_tt63_layer, 1)
         h_lyr.addWidget(btn_ref63)
-        h_lyr.addWidget(btn_lookup63)
         l_conv.addLayout(h_lyr)
 
         h_code = QHBoxLayout()
-        h_code.setSpacing(10)
+        h_code.setSpacing(8)
         self.chk_tt63_gen_qrcode = QCheckBox("Cấp Mã số lô rừng (RT/RTN.AA.CCCCC.YYYY-XXXXXX)")
         self.chk_tt63_gen_qrcode.setChecked(True)
         self.chk_tt63_gen_qrcode.setObjectName("chk_success")
 
-        lbl_aa = QLabel("Mã Tỉnh (AA):")
+        lbl_aa = QLabel("Mã Tỉnh:")
         self.txt_tt63_matinh = QLineEdit("66")
-        self.txt_tt63_matinh.setFixedWidth(48)
+        self.txt_tt63_matinh.setFixedWidth(44)
         self.txt_tt63_matinh.setToolTip("Mã tỉnh 2 ký tự (Ví dụ: 66 = Đắk Lắk)")
 
-        lbl_cc = QLabel("Mã Xã (CCCCC):")
+        lbl_cc = QLabel("Mã Xã:")
         self.txt_tt63_maxa = QLineEdit("24600")
-        self.txt_tt63_maxa.setFixedWidth(72)
+        self.txt_tt63_maxa.setFixedWidth(66)
         self.txt_tt63_maxa.setToolTip("Mã đơn vị hành chính cấp xã 5 ký tự")
 
-        self.chk_tt63_save_gpkg = QCheckBox("Lưu ra file .gpkg")
+        self.chk_tt63_save_gpkg = QCheckBox("Lưu .gpkg")
         h_code.addWidget(self.chk_tt63_gen_qrcode)
         h_code.addStretch()
         h_code.addWidget(lbl_aa)
@@ -3023,29 +3146,30 @@ class ThaiMapperDialog(QDialog):
         h_code.addWidget(self.chk_tt63_save_gpkg)
         l_conv.addLayout(h_code)
 
-        btn_conv63 = QPushButton("Chuẩn hóa Lớp sang 15 Trạng thái TT 63/2026 (Giữ vết mã cũ ldlr_cu + Lập địa 1-6)")
-        btn_conv63.setStyleSheet(BUTTON_ACCENT_STYLE)
+        btn_conv63 = QPushButton("Chuẩn hóa Lớp sang 15 Trạng thái TT 63/2026 (Giữ vết ldlr_cu + Lập địa 1-6)")
+        btn_conv63.setStyleSheet(BUTTON_ACCENT_STYLE + " QPushButton { padding: 5px 10px; }")
         btn_conv63.clicked.connect(self._run_convert_layer_tt63)
         l_conv.addWidget(btn_conv63)
         layout.addWidget(grp_conv)
 
-        # KHUNG 2: Biên tập Bản đồ 1-Click theo TT 63/2026 & TCVN 11565:2016
-        grp_map63 = QGroupBox("2. Biên tập Bản đồ Hiện trạng Rừng theo TT 63/2026 và TCVN 11565:2016")
+        # KHUNG 2: Thông số Bản đồ & Thống kê TT 63/2026
+        grp_map63 = QGroupBox("2. Thông số Biên tập Bản đồ và Thống kê (TT 63/2026 - TCVN 11565:2016)")
         grp_map63.setStyleSheet("QGroupBox { font-weight: 700; color: #1b5e20; }")
         l_map63 = QVBoxLayout(grp_map63)
-        l_map63.setSpacing(7)
+        l_map63.setContentsMargins(8, 6, 8, 6)
+        l_map63.setSpacing(5)
 
         grid63 = QGridLayout()
         grid63.setHorizontalSpacing(10)
-        grid63.setVerticalSpacing(6)
+        grid63.setVerticalSpacing(5)
 
         lbl_xa63 = QLabel("Tên Xã / Đơn vị:")
-        lbl_xa63.setFixedWidth(115)
+        lbl_xa63.setFixedWidth(108)
         lbl_xa63.setStyleSheet("font-weight: 600; color: #37474f;")
         self.txt_tt63_xa = QLineEdit()
         self.txt_tt63_xa.setPlaceholderText("Ví dụ: XÃ DANG KANG hoặc BQL RỪNG...")
 
-        lbl_tinh63 = QLabel("Tỉnh / Thành phố:")
+        lbl_tinh63 = QLabel("Tỉnh / TP:")
         lbl_tinh63.setStyleSheet("font-weight: 600; color: #37474f;")
         self.txt_tt63_tinh = QLineEdit("ĐẮK LẮK")
 
@@ -3094,12 +3218,23 @@ class ThaiMapperDialog(QDialog):
             "A4 Đứng (210 x 297 mm)",
         ])
         self.cmb_tt63_pagesize.setToolTip("Chọn khổ giấy chuẩn (A0..A4) hoặc để tự động chọn khổ giấy vừa vặn theo tỷ lệ Điều 15.")
+
+        lbl_nat = QLabel("DT tự nhiên (ha):")
+        lbl_nat.setStyleSheet("font-weight: 600; color: #37474f;")
+        self.spn_tt63_nat_area = QDoubleSpinBox()
+        self.spn_tt63_nat_area.setRange(0.0, 10000000.0)
+        self.spn_tt63_nat_area.setDecimals(2)
+        self.spn_tt63_nat_area.setValue(0.0)
+        self.spn_tt63_nat_area.setToolTip("Nhập tổng diện tích tự nhiên của xã/tỉnh để tính chính xác Tỷ lệ che phủ rừng (%) theo Phụ lục VII & VIII (Để 0 = tính trên tổng diện tích lớp bản đồ).")
+
         grid63.addWidget(lbl_ps63, 2, 0)
-        grid63.addWidget(self.cmb_tt63_pagesize, 2, 1, 1, 3)
+        grid63.addWidget(self.cmb_tt63_pagesize, 2, 1)
+        grid63.addWidget(lbl_nat, 2, 2)
+        grid63.addWidget(self.spn_tt63_nat_area, 2, 3)
         l_map63.addLayout(grid63)
 
         self.lbl_tt63_scale_rule = QLabel("<i>Tự động đối chiếu quy mô diện tích theo Điểm a khoản 4 Điều 15 - TT 63/2026...</i>")
-        self.lbl_tt63_scale_rule.setStyleSheet("color: #2e7d32; font-size: 8.5pt;")
+        self.lbl_tt63_scale_rule.setStyleSheet("color: #2e7d32; font-size: 8.3pt;")
         l_map63.addWidget(self.lbl_tt63_scale_rule)
 
         h_opt63 = QHBoxLayout()
@@ -3114,75 +3249,62 @@ class ThaiMapperDialog(QDialog):
         h_opt63.addWidget(self.chk_tt63_selected_only)
         l_map63.addLayout(h_opt63)
 
-        h_btn63 = QHBoxLayout()
-        h_btn63.setSpacing(10)
-        btn_full63 = QPushButton("Chạy Biên tập Bản đồ TT 63/2026 (1-Click 15 Mã Phụ lục V + Print Layout)")
-        btn_full63.setStyleSheet(BUTTON_HERO_STYLE)
+        layout.addWidget(grp_map63)
+        layout.addStretch(1)
+
+        outer.addWidget(self._wrap_in_scroll(w_body), 1)
+
+        # Thanh hành động ghim cố định đáy Tab 4 (luôn hiển thị)
+        sticky_bar63, h_s63 = self._create_sticky_action_bar()
+        btn_full63 = QPushButton("Chạy Biên tập Bản đồ TT 63/2026 (1-Click)")
+        btn_full63.setStyleSheet(BUTTON_HERO_STYLE + " QPushButton { padding: 8px 12px; }")
+        btn_full63.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_full63.clicked.connect(self._run_full_bientap_tt63)
 
-        btn_style63 = QPushButton("Chỉ Tô màu 15 Trạng thái TT 63")
-        btn_style63.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_style63 = QPushButton("Chỉ Tô màu 15 Mã")
+        btn_style63.setStyleSheet(BUTTON_SECONDARY_STYLE + " QPushButton { padding: 8px 12px; }")
         btn_style63.clicked.connect(self._run_style_tt63_only)
 
-        h_btn63.addWidget(btn_full63, 2)
-        h_btn63.addWidget(btn_style63, 1)
-        l_map63.addLayout(h_btn63)
-        layout.addWidget(grp_map63)
-
-        # KHUNG 3: Xuất Biểu Thống kê Chuẩn Thông tư 63/2026 (Phụ lục III, VII, VIII)
-        grp_stat63 = QGroupBox("3. Xuất Biểu Thống kê Chuẩn Thông tư 63/2026 (15 Trạng thái + Mã 4 chữ số + Tỷ lệ che phủ %)")
-        grp_stat63.setStyleSheet("QGroupBox { font-weight: 700; color: #1b5e20; }")
-        l_stat63 = QHBoxLayout(grp_stat63)
-        l_stat63.setSpacing(10)
-
-        lbl_nat = QLabel("Tổng DT tự nhiên đơn vị (ha):")
-        lbl_nat.setStyleSheet("font-weight: 600; color: #37474f;")
-        self.spn_tt63_nat_area = QDoubleSpinBox()
-        self.spn_tt63_nat_area.setRange(0.0, 10000000.0)
-        self.spn_tt63_nat_area.setDecimals(2)
-        self.spn_tt63_nat_area.setValue(0.0)
-        self.spn_tt63_nat_area.setFixedWidth(120)
-        self.spn_tt63_nat_area.setToolTip("Nhập tổng diện tích tự nhiên của xã/tỉnh để tính chính xác Tỷ lệ che phủ rừng (%) theo Phụ lục VII & VIII (Để 0 = tính trên tổng diện tích lớp bản đồ).")
-
-        btn_exp63 = QPushButton("Xuất Excel Biểu Thống kê TT 63/2026 (Phụ lục V, VII, VIII)")
-        btn_exp63.setStyleSheet(BUTTON_PRIMARY_STYLE)
+        btn_exp63 = QPushButton("Xuất Excel TT 63 (PL V, VII, VIII)")
+        btn_exp63.setStyleSheet(BUTTON_PRIMARY_STYLE + " QPushButton { padding: 8px 12px; }")
         btn_exp63.clicked.connect(self._run_export_tt63_stats)
 
-        l_stat63.addWidget(lbl_nat)
-        l_stat63.addWidget(self.spn_tt63_nat_area)
-        l_stat63.addWidget(btn_exp63, 1)
-        layout.addWidget(grp_stat63)
-        layout.addStretch()
+        h_s63.addWidget(btn_full63, 2)
+        h_s63.addWidget(btn_style63, 1)
+        h_s63.addWidget(btn_exp63, 1)
+        outer.addWidget(sticky_bar63)
 
     # ==========================================================================
     # TAB 4: TRÍCH LỤC BIẾN ĐỘNG & SƠ ĐỒ VI PHẠM (DÀNH CHO QUẢN LÝ BẢO VỆ RỪNG)
     # ==========================================================================
 
     def _build_tab4_trichluc(self):
-        layout = QVBoxLayout(self.tab4_trichluc)
-        layout.setContentsMargins(12, 6, 16, 6)
-        layout.setSpacing(6)
+        outer = QVBoxLayout(self.tab4_trichluc)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # 1. Hero Banner: Hướng dẫn quy trình 3 bước nhanh
+        w_body = QWidget()
+        layout = QVBoxLayout(w_body)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(5)
+
+        # 1. Thanh hướng dẫn 1 dòng gọn gàng
         banner = QFrame()
         banner.setStyleSheet("""
             QFrame {
                 background-color: #fbe9e7;
                 border: 1px solid #ffab91;
                 border-left: 4px solid #d32f2f;
-                border-radius: 6px;
-                padding: 5px 12px;
+                border-radius: 5px;
+                padding: 3px 10px;
             }
         """)
         l_ban = QHBoxLayout(banner)
-        l_ban.setContentsMargins(0, 0, 0, 0)
-        l_ban.setSpacing(8)
+        l_ban.setContentsMargins(2, 1, 2, 1)
         lbl_ban = QLabel(
-            "<span style='font-weight: bold; color: #b71c1c; font-size: 9.5pt;'>⚡ QUY TRÌNH TRÍCH LỤC:</span> "
-            "<span style='color: #263238; font-size: 9pt;'>"
-            "<b>(1)</b> Quét chọn lô vi phạm trên QGIS ➔ "
-            "<b>(2)</b> Tùy chỉnh thông số bên dưới ➔ "
-            "<b>(3)</b> Bấm nút đỏ <b>'TRÍCH LỤC VÙNG ĐANG CHỌN'</b> để tạo sơ đồ hoàn chỉnh!"
+            "<span style='font-weight: bold; color: #b71c1c; font-size: 8.6pt;'>⚡ QUY TRÌNH:</span> "
+            "<span style='color: #263238; font-size: 8.5pt;'>"
+            "<b>(1)</b> Chọn lô trên QGIS ➔ <b>(2)</b> Chỉnh thông số ➔ <b>(3)</b> Bấm nút <b>'TRÍCH LỤC VÙNG ĐANG CHỌN'</b> bên dưới."
             "</span>"
         )
         lbl_ban.setWordWrap(True)
@@ -3190,37 +3312,37 @@ class ThaiMapperDialog(QDialog):
         l_ban.addWidget(lbl_ban, 1)
         layout.addWidget(banner)
 
-        # ==================== KHUNG 1: LỚP BẢN ĐỒ & THÔNG TIN VỤ VIỆC ====================
-        grp_info = QGroupBox("1. Lớp Bản đồ và Thông tin Vụ việc Vi phạm")
+        # ==================== KHUNG 1: LỚP BẢN ĐỒ & THÔNG TIN SƠ ĐỒ ====================
+        grp_info = QGroupBox("1. Lớp Bản đồ và Thông tin Sơ đồ")
         grp_info.setStyleSheet("QGroupBox { font-weight: 700; color: #1b5e20; } QGroupBox::title { color: #1b5e20; }")
         l_info = QVBoxLayout(grp_info)
-        l_info.setSpacing(8)
+        l_info.setContentsMargins(8, 6, 8, 6)
+        l_info.setSpacing(5)
 
         grid_i = QGridLayout()
-        grid_i.setHorizontalSpacing(10)
-        grid_i.setVerticalSpacing(8)
+        grid_i.setHorizontalSpacing(8)
+        grid_i.setVerticalSpacing(5)
 
-        # Hàng 0: Lớp rừng vi phạm + nút Refresh + nút Zoom
         lbl_lyr = QLabel("Lớp rừng vi phạm:")
         lbl_lyr.setStyleSheet("font-weight: 600; color: #37474f;")
-        lbl_lyr.setFixedWidth(130)
+        lbl_lyr.setFixedWidth(115)
         self.cmb_vv_layer = QComboBox()
         self.cmb_vv_layer.setView(QListView())
         self.cmb_vv_layer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         btn_re_lyr = QPushButton("🔄 Làm mới")
-        btn_re_lyr.setStyleSheet(BUTTON_SECONDARY_STYLE + " QPushButton { padding: 4px 4px; font-size: 8.5pt; }")
+        btn_re_lyr.setStyleSheet(BUTTON_SECONDARY_STYLE + " QPushButton { padding: 3px 6px; font-size: 8.3pt; }")
         btn_re_lyr.setToolTip("Làm mới danh sách layer trong QGIS")
-        btn_re_lyr.setFixedWidth(80)
+        btn_re_lyr.setFixedWidth(82)
         btn_re_lyr.clicked.connect(self._refresh_all_layer_combos)
 
         btn_zoom_sel = QPushButton("Zoom vùng chọn")
-        btn_zoom_sel.setStyleSheet(BUTTON_SECONDARY_STYLE)
+        btn_zoom_sel.setStyleSheet(BUTTON_SECONDARY_STYLE + " QPushButton { padding: 3px 8px; font-size: 8.3pt; }")
         btn_zoom_sel.setToolTip("Phóng to màn hình bản đồ QGIS tới các đối tượng đang chọn")
         btn_zoom_sel.clicked.connect(self._zoom_to_selected_violation)
 
         h_lyr_act = QHBoxLayout()
-        h_lyr_act.setSpacing(8)
+        h_lyr_act.setSpacing(6)
         h_lyr_act.addWidget(self.cmb_vv_layer, 1)
         h_lyr_act.addWidget(btn_re_lyr)
         h_lyr_act.addWidget(btn_zoom_sel)
@@ -3228,15 +3350,14 @@ class ThaiMapperDialog(QDialog):
         grid_i.addWidget(lbl_lyr, 0, 0)
         grid_i.addLayout(h_lyr_act, 0, 1)
 
-        # Hàng 1: Tiêu đề sơ đồ + Mẫu tiêu đề
         lbl_t = QLabel("Tiêu đề sơ đồ:")
         lbl_t.setStyleSheet("font-weight: 600; color: #37474f;")
-        lbl_t.setFixedWidth(130)
+        lbl_t.setFixedWidth(115)
         self.txt_vv_title = QLineEdit("SƠ ĐỒ VỊ TRÍ VI PHẠM LÂM NGHIỆP")
 
         self.cmb_title_templates = QComboBox()
         self.cmb_title_templates.setView(QListView())
-        self.cmb_title_templates.setFixedWidth(210)
+        self.cmb_title_templates.setFixedWidth(200)
         self.cmb_title_templates.addItems([
             "Mẫu tiêu đề nhanh...",
             "SƠ ĐỒ VỊ TRÍ VI PHẠM LÂM NGHIỆP",
@@ -3248,17 +3369,16 @@ class ThaiMapperDialog(QDialog):
         self.cmb_title_templates.currentIndexChanged.connect(self._on_title_template_changed)
 
         h_t = QHBoxLayout()
-        h_t.setSpacing(8)
+        h_t.setSpacing(6)
         h_t.addWidget(self.txt_vv_title, 1)
         h_t.addWidget(self.cmb_title_templates)
 
         grid_i.addWidget(lbl_t, 1, 0)
         grid_i.addLayout(h_t, 1, 1)
 
-        # Hàng 2: Địa điểm vụ việc
         lbl_loc = QLabel("Địa điểm:")
         lbl_loc.setStyleSheet("font-weight: 600; color: #37474f;")
-        lbl_loc.setFixedWidth(130)
+        lbl_loc.setFixedWidth(115)
         self.txt_vv_location = QLineEdit("")
         self.txt_vv_location.setPlaceholderText("Để trống sẽ tự động quét Lô, Khoảnh, Tiểu khu từ vùng đang chọn...")
 
@@ -3268,34 +3388,34 @@ class ThaiMapperDialog(QDialog):
         l_info.addLayout(grid_i)
         layout.addWidget(grp_info)
 
-        # ==================== KHUNG 2: THIẾT LẬP BẢN ĐỒ, TỶ LỆ & KHUNG VIỀN ====================
-        grp_map = QGroupBox("2. Thiết lập Bản đồ in, Khổ giấy, Tỷ lệ và Khung viền")
+        # ==================== KHUNG 2: KHỔ GIẤY, TỶ LỆ & KHUNG VIỀN ====================
+        grp_map = QGroupBox("2. Khổ giấy, Tỷ lệ và Khung viền")
         grp_map.setStyleSheet("QGroupBox { font-weight: 700; color: #1b5e20; } QGroupBox::title { color: #1b5e20; }")
         l_map = QVBoxLayout(grp_map)
-        l_map.setSpacing(8)
+        l_map.setContentsMargins(8, 6, 8, 6)
+        l_map.setSpacing(5)
 
         grid_m = QGridLayout()
-        grid_m.setHorizontalSpacing(14)
-        grid_m.setVerticalSpacing(8)
+        grid_m.setHorizontalSpacing(10)
+        grid_m.setVerticalSpacing(5)
 
-        # Dòng 0: Khổ giấy | Hướng giấy | Tỷ lệ in (3 mục ngắn gọn)
         lbl_pg = QLabel("Khổ giấy:")
         lbl_pg.setStyleSheet("font-weight: 600; color: #37474f;")
-        lbl_pg.setFixedWidth(70)
+        lbl_pg.setFixedWidth(68)
         self.cmb_vv_pagesize = QComboBox()
         self.cmb_vv_pagesize.setView(QListView())
         self.cmb_vv_pagesize.addItems(["A4", "A3"])
 
         lbl_ori = QLabel("Hướng giấy:")
         lbl_ori.setStyleSheet("font-weight: 600; color: #37474f;")
-        lbl_ori.setFixedWidth(85)
+        lbl_ori.setFixedWidth(78)
         self.cmb_vv_orientation = QComboBox()
         self.cmb_vv_orientation.setView(QListView())
         self.cmb_vv_orientation.addItems(["Ngang (Landscape)", "Đứng (Portrait)"])
 
         lbl_sc = QLabel("Tỷ lệ in:")
         lbl_sc.setStyleSheet("font-weight: 600; color: #37474f;")
-        lbl_sc.setFixedWidth(65)
+        lbl_sc.setFixedWidth(58)
         self.cmb_vv_scale = QComboBox()
         self.cmb_vv_scale.setView(QListView())
         self.cmb_vv_scale.setEditable(True)
@@ -3310,10 +3430,9 @@ class ThaiMapperDialog(QDialog):
         grid_m.addWidget(lbl_sc, 0, 4)
         grid_m.addWidget(self.cmb_vv_scale, 0, 5)
 
-        # Dòng 1: Khung viền ngoài (2 mục chia đều 50-50 bề ngang)
         lbl_brd = QLabel("Khung viền:")
         lbl_brd.setStyleSheet("font-weight: 600; color: #37474f;")
-        lbl_brd.setFixedWidth(70)
+        lbl_brd.setFixedWidth(68)
         self.cmb_vv_border = QComboBox()
         self.cmb_vv_border.setView(QListView())
         self.cmb_vv_border.addItems([
@@ -3324,7 +3443,7 @@ class ThaiMapperDialog(QDialog):
 
         lbl_gr = QLabel("Lưới tọa độ:")
         lbl_gr.setStyleSheet("font-weight: 600; color: #37474f;")
-        lbl_gr.setFixedWidth(85)
+        lbl_gr.setFixedWidth(78)
         self.cmb_vv_grid = QComboBox()
         self.cmb_vv_grid.setView(QListView())
         self.cmb_vv_grid.addItems([
@@ -3342,17 +3461,17 @@ class ThaiMapperDialog(QDialog):
         l_map.addLayout(grid_m)
         layout.addWidget(grp_map)
 
-        # ==================== KHUNG 3: KÝ HIỆU, CHÚ DẪN & NHÃN THỰC ĐỊA ====================
-        grp_symbol = QGroupBox("3. Ký hiệu, Chú thích và Nhãn Thực địa")
+        # ==================== KHUNG 3: KÝ HIỆU, CHÚ THÍCH & ĐỈNH TỌA ĐỘ ====================
+        grp_symbol = QGroupBox("3. Ký hiệu, Chú thích và Đỉnh tọa độ VN-2000")
         grp_symbol.setStyleSheet("QGroupBox { font-weight: 700; color: #4a148c; } QGroupBox::title { color: #4a148c; }")
         l_sym = QVBoxLayout(grp_symbol)
-        l_sym.setSpacing(8)
+        l_sym.setContentsMargins(8, 6, 8, 6)
+        l_sym.setSpacing(5)
 
-        # Hàng checkbox tiện ích
         h_chk = QHBoxLayout()
-        h_chk.setSpacing(18)
+        h_chk.setSpacing(14)
 
-        self.chk_vv_label_info = QCheckBox("Hiện nhãn Text tổng hợp tại lô (Lô_DT_LDLR_MDSD)")
+        self.chk_vv_label_info = QCheckBox("Nhãn tổng hợp (Lô_DT_LDLR_MDSD)")
         self.chk_vv_label_info.setChecked(True)
         self.chk_vv_label_info.setObjectName("chk_danger")
         self.chk_vv_label_info.setToolTip("Tự động tạo Text Item riêng theo chiều ngang nối bằng dấu '_' (Ví dụ: 1_1.43ha_TG_MDK) tại lô vi phạm để co kéo, chỉnh sửa độc lập.")
@@ -3361,7 +3480,7 @@ class ThaiMapperDialog(QDialog):
         self.chk_vv_show_north.setChecked(True)
         self.chk_vv_show_north.setObjectName("chk_primary")
 
-        self.chk_vv_show_mini_legend = QCheckBox("Bảng Ghi chú kẻ ô (Legend chuẩn SVG)")
+        self.chk_vv_show_mini_legend = QCheckBox("Bảng Ghi chú (Vị trí biến động)")
         self.chk_vv_show_mini_legend.setChecked(True)
         self.chk_vv_show_mini_legend.setObjectName("chk_success")
 
@@ -3371,22 +3490,21 @@ class ThaiMapperDialog(QDialog):
         h_chk.addStretch()
         l_sym.addLayout(h_chk)
 
-        # Hàng tùy chọn đánh số đỉnh & bảng tọa độ VN-2000
         h_vtx = QHBoxLayout()
-        h_vtx.setSpacing(10)
+        h_vtx.setSpacing(8)
         self.chk_vv_vertex_table = QCheckBox("Đánh số đỉnh lô vi phạm (1..N) và tạo Bảng tọa độ đỉnh (X, Y)")
         self.chk_vv_vertex_table.setChecked(True)
         self.chk_vv_vertex_table.setObjectName("chk_primary")
         self.chk_vv_vertex_table.setToolTip("Trích xuất các đỉnh lô vi phạm sang lớp Dinh_ViPham (EPSG:9218), đánh số 1..N, chèn Bảng tọa độ STT|X|Y vào Layout và xuất file Bang_ToaDo_Dinh.")
 
-        lbl_vtx_tol = QLabel("Lọc đỉnh trùng/sát nhau (m):")
+        lbl_vtx_tol = QLabel("Lọc đỉnh sát (m):")
         lbl_vtx_tol.setStyleSheet("color: #37474f; font-weight: 600;")
         self.spn_vv_vertex_tol = QDoubleSpinBox()
         self.spn_vv_vertex_tol.setRange(0.0, 50.0)
         self.spn_vv_vertex_tol.setSingleStep(0.5)
         self.spn_vv_vertex_tol.setDecimals(1)
         self.spn_vv_vertex_tol.setValue(2.0)
-        self.spn_vv_vertex_tol.setFixedWidth(72)
+        self.spn_vv_vertex_tol.setFixedWidth(68)
         self.spn_vv_vertex_tol.setToolTip("Bỏ qua các đỉnh cách đỉnh liền trước nhỏ hơn ngưỡng mét này để tránh rác đỉnh.")
 
         h_vtx.addWidget(self.chk_vv_vertex_table)
@@ -3395,12 +3513,11 @@ class ThaiMapperDialog(QDialog):
         h_vtx.addWidget(self.spn_vv_vertex_tol)
         l_sym.addLayout(h_vtx)
 
-        # Hàng nhập ghi chú thêm
         h_note = QHBoxLayout()
-        h_note.setSpacing(10)
+        h_note.setSpacing(8)
         lbl_cn = QLabel("Ghi chú thêm:")
         lbl_cn.setStyleSheet("font-weight: 600; color: #37474f;")
-        lbl_cn.setFixedWidth(90)
+        lbl_cn.setFixedWidth(88)
         self.txt_vv_custom_notes = QLineEdit()
         self.txt_vv_custom_notes.setPlaceholderText("Ví dụ: Đường mòn kiểm lâm, Khe suối cạn, Nhà rẫy, Cọc mốc ranh giới...")
         self.txt_vv_custom_notes.setToolTip("Nhập các mục ghi chú muốn hiển thị thêm trong Bảng Ghi chú, cách nhau bằng dấu phẩy (,)")
@@ -3409,22 +3526,19 @@ class ThaiMapperDialog(QDialog):
         l_sym.addLayout(h_note)
 
         layout.addWidget(grp_symbol)
+        layout.addStretch(1)
 
-        # ==================== KHUNG 4: THAO TÁC TRÍCH LỤC XUẤT BẢN (HERO ACTIONS) ====================
-        grp_action = QGroupBox("4. Thao tác Trích lục Xuất bản")
-        grp_action.setStyleSheet("QGroupBox { font-weight: 700; color: #1b5e20; } QGroupBox::title { color: #1b5e20; }")
-        l_act = QVBoxLayout(grp_action)
-        l_act.setSpacing(6)
+        outer.addWidget(self._wrap_in_scroll(w_body), 1)
 
-        # Nút Hero Chính: Trích lục vùng đang chọn (Tông Xanh lá đậm đồng nhất)
+        # Thanh hành động ghim cố định phía dưới (luôn hiển thị, KHÔNG BAO GIỜ BỊ ẨN)
+        sticky_bar4, h_s4 = self._create_sticky_action_bar()
         btn_run_trichluc = QPushButton("TRÍCH LỤC VÙNG ĐANG CHỌN (SƠ ĐỒ VI PHẠM / BIẾN ĐỘNG)")
-        btn_run_trichluc.setStyleSheet(BUTTON_HERO_STYLE)
+        btn_run_trichluc.setStyleSheet(BUTTON_HERO_STYLE + " QPushButton { padding: 8px 14px; }")
+        btn_run_trichluc.setMinimumHeight(38)
         btn_run_trichluc.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_run_trichluc.clicked.connect(self._run_trichluc_vipham_layout)
-        l_act.addWidget(btn_run_trichluc)
-
-        layout.addWidget(grp_action)
-        layout.addStretch()
+        h_s4.addWidget(btn_run_trichluc, 1)
+        outer.addWidget(sticky_bar4)
 
     # ==========================================================================
     # TAB 5: THỐNG KÊ & THỰC ĐỊA
@@ -3745,8 +3859,8 @@ class ThaiMapperDialog(QDialog):
             <b style="color: #1b5e20; font-size: 10pt;">6. THÔNG TIN HỆ THỐNG VÀ BẢN QUYỀN</b><br/>
             <div style="font-size: 9pt; margin-top: 4px; line-height: 1.55;">
               <b>Bản quyền phần mềm:</b> © <b>Y Thái Niê</b> | Email: <a href="mailto:ythainie.mt09@gmail.com" style="color: #1b5e20; text-decoration: none; font-weight: bold;">ythainie.mt09@gmail.com</a><br/>
-              <b>Phiên bản:</b> Thai Mapper Plugin v3.4.0 Professional<br/>
-              <b>Tương thích:</b> QGIS 3.28, 3.34, 3.40, 3.44+ LTR (Python 3 / PyQt5)
+              <b>Phiên bản:</b> Thai Mapper Plugin v3.5.0 Professional<br/>
+              <b>Tương thích:</b> QGIS 3.28, 3.34, 3.40, 3.44+ LTR (Python 3 / PyQt5 &amp; PyQt6)
             </div>
           </div>
         </div>
@@ -4988,15 +5102,39 @@ class ThaiMapperDialog(QDialog):
             self.lbl_selected_hint.setText("<span style='color: #78909c;'>(Chưa chọn đối tượng nào - Mặc định biên tập toàn xã)</span>")
 
     def _open_multi_region_atlas_dialog(self):
-        """Mở hộp thoại Trích lục & Biên tập Bản đồ Đa vùng (Nhiều vùng / Khung di động)."""
+        """Mở hộp thoại Trích lục & Biên tập Bản đồ Đa vùng ở chế độ không khóa QGIS."""
+        if getattr(self, "_atlas_dialog", None) is not None:
+            try:
+                if self._atlas_dialog.isVisible():
+                    self._atlas_dialog.showNormal()
+                    self._atlas_dialog.show()
+                    self._atlas_dialog.raise_()
+                    self._atlas_dialog.activateWindow()
+                    return
+                self._atlas_dialog.close()
+            except RuntimeError as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            self._atlas_dialog = None
+
         lyr = self._get_layer_by_combo(self.cmb_xa_layer)
         xa = self.txt_xa.text().strip() if hasattr(self, 'txt_xa') else "HOA SON"
         yr = self.spn_year.value() if hasattr(self, 'spn_year') else 2025
         tinh = self.txt_tinh.text().strip() if hasattr(self, 'txt_tinh') else ""
         dlg = MultiRegionAtlasDialog(
-            self.iface, parent=self, default_layer=lyr, default_xa=xa, default_year=yr, default_tinh=tinh
+            self.iface, parent=None, default_layer=lyr, default_xa=xa, default_year=yr, default_tinh=tinh
         )
-        dlg.exec()
+        dlg.setModal(False)
+        dlg.setWindowModality(Qt.WindowModality.NonModal)
+        dlg.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        self._atlas_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def _run_sync_movable_frame(self):
         """Định vị Khung bản đồ Layout theo vùng đang chọn trên QGIS."""

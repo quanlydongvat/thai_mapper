@@ -37,7 +37,7 @@ def _version_tuple(ver_str):
 class ThaiMapper:
     """
     Plugin chính: Thai Mapper
-    Tương thích QGIS 3.30+ / Python 3 / PyQt5
+    Tương thích QGIS 3.30+ / Python 3 / PyQt5 & PyQt6
     """
 
     def __init__(self, iface):
@@ -115,6 +115,12 @@ class ThaiMapper:
 
     def unload(self):
         """Dọn dẹp và gỡ bỏ Action khỏi thanh công cụ và Menu khi tắt plugin."""
+        if getattr(self, "dialog", None) is not None:
+            try:
+                self.dialog.close()
+            except Exception as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            self.dialog = None
         if self._update_reply is not None:
             try:
                 self._update_reply.abort()
@@ -137,7 +143,20 @@ class ThaiMapper:
             self.action = None
 
     def run(self):
-        """Mở hộp thoại biên tập (tự động nạp lại các mô-đun để luôn cập nhật mã mới nhất)."""
+        """Mở hộp thoại biên tập ở chế độ không khóa QGIS (Modeless / Non-Modal)."""
+        if getattr(self, "dialog", None) is not None:
+            try:
+                if self.dialog.isVisible():
+                    self.dialog.showNormal()
+                    self.dialog.show()
+                    self.dialog.raise_()
+                    self.dialog.activateWindow()
+                    return
+                self.dialog.close()
+            except RuntimeError as err:
+                QgsMessageLog.logMessage(f"Bo qua loi: {err}", "Thai Mapper", Qgis.MessageLevel.Info)
+            self.dialog = None
+
         import importlib
         from . import gui_theme, dialog
         from .core import constants, converter, topology_checker, topology_fixer, styler, labeler, layout_builder, exporter, layer_organizer, tt63_mapper
@@ -153,8 +172,11 @@ class ThaiMapper:
         importlib.reload(exporter)
         importlib.reload(layer_organizer)
         importlib.reload(dialog)
-        self.dialog = dialog.ThaiMapperDialog(self.iface, self.iface.mainWindow())
-        self.dialog.exec()
+        self.dialog = dialog.ThaiMapperDialog(self.iface, None)
+        self.dialog.setModal(False)
+        self.dialog.show()
+        self.dialog.raise_()
+        self.dialog.activateWindow()
 
     def import_styles(self):
         """Kích hoạt nạp bộ style TCVN 11565 trực tiếp từ menu."""
